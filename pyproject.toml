@@ -1,0 +1,21 @@
+[project]
+name = "arcim"
+version = "0.0.1"
+description = "part-whole curves for vision models on objects made of objects"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26", "pillow>=10"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+models = ["torch>=2.2", "transformers>=5.0"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
