@@ -67,3 +67,17 @@ def test_centroid_leave_one_out():
     assert s[0, 0] == 0.0  # own silhouette left out, so it only sees cow sil 1
     s = P.centroid_scores(test, ref, ["cow", "cow", "dog"], [0, 1, 0], ["cow"], [5], classes=["cow", "dog"])
     assert np.isclose(s[0, 0], 1 / np.sqrt(2))  # other silhouette: both cow refs in the centroid
+
+
+def test_part_count_effect_paired():
+    # two silhouettes: wrong at n=4, right at n=256 -> diff 1; the n=16 record is ignored
+    recs = []
+    for sil in (0, 1):
+        recs.append(rec("cow", "arranged", onehot("horse"), sil=sil, n=4))
+        recs.append(rec("cow", "arranged", onehot("cow"), sil=sil, n=256))
+        recs.append(rec("cow", "arranged", onehot("horse"), sil=sil, n=16))
+    (row,) = M.part_count_effect(recs)
+    assert row["items"] == 2 and row["diff"] == 1.0
+    assert row["lo"] == 1.0 and row["hi"] == 1.0
+    # part report: horse is not the food label, so 0 at n=4; cow is not banana, so 0 at n=256
+    assert row["part_rate_n4"] == 0.0 and row["part_rate_n256"] == 0.0

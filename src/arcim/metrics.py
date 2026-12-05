@@ -96,3 +96,26 @@ def configural(records):
         rows.append({"model": model, "r": r, "n": n, "items": len(diff), "configural": float(np.mean(diff)),
                      "lo": lo, "hi": hi})
     return rows
+
+
+def part_count_effect(records, r=224, cond="arranged", hi=256, lo=4):
+    """H1: whole acc at n=hi minus n=lo per model at one view, paired by (cls, sil), with a bootstrap
+    interval over silhouettes. part-report rates at both counts are given when the model has text."""
+    by = defaultdict(dict)
+    for rec in records:
+        if rec["cond"] == cond and rec["r"] == r and rec["n"] in (hi, lo):
+            by[rec["model"]][(rec["cls"], rec["sil"], rec["n"])] = score(rec)
+    rows = []
+    for model, d in sorted(by.items()):
+        units = sorted({k[:2] for k in d if _paired(d, k[:2], hi, lo)})
+        diff = [d[u + (hi,)][0] - d[u + (lo,)][0] for u in units]
+        lo_ci, hi_ci = bootstrap_mean(diff)
+        parts = {n: [d[u + (n,)][1] for u in units if d[u + (n,)][1] is not None] for n in (lo, hi)}
+        rows.append({"model": model, "r": r, "items": len(diff), "diff": float(np.mean(diff)),
+                     "lo": lo_ci, "hi": hi_ci,
+                     **{f"part_rate_n{n}": (float(np.mean(v)) if v else None) for n, v in parts.items()}})
+    return rows
+
+
+def _paired(d, u, hi, lo):
+    return u + (hi,) in d and u + (lo,) in d
