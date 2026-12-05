@@ -45,7 +45,8 @@ the encoder patch, on input resolution and on tiling?
   part size explain more variance in whole accuracy than part count alone or resolution alone.
 - H3: tiling lowers whole accuracy relative to the native view. encoder proxy in this pilot: tile2
   (2x2 tiles, scores averaged) minus the 448 view, negative at n = 16 and 64. the real test is the vlm
-  run (qwen3-vl-2b native vs 2x2 tiles vs centre crop at matched tokens), not done in this pilot.
+  run (qwen3-vl-2b native vs 2x2 tiles vs centre crop at matched tokens), run 2026-12-05: see
+  docs/results.md. tiles lower whole accuracy, but solid outlines drop almost as much.
 
 ## first experiment
 
