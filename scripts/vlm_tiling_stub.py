@@ -1,10 +1,11 @@
-"""NOT RUN YET. qwen3-vl-2b on the stimuli: native view vs fixed 2x2 tiles vs one centre crop (H3).
+"""qwen3-vl-2b on the stimuli: native view vs fixed 2x2 tiles vs one centre crop (H3).
 
 uses the GATM harness read-only by path (../GATM/src/gatm/vlm.py: render, score, LETTERS); nothing in
 GATM is changed. forced choice over the 10 animals as option letters, scored by the letter logits, so the
 answer set is shown to the model (see docs/plan.md for the open-ended follow-up).
 
-  .venv/bin/python scripts/vlm_tiling_stub.py --limit 20       # heavy: take the lock first
+  .venv/bin/python scripts/vlm_tiling_stub.py --out outputs/vlm/full.jsonl   # heavy: take the lock first
+all 650 stimuli took 1971 s on mps (about 3 s per stimulus for the three views); --limit 20 took 59 s.
 needs torch, transformers and the cached Qwen/Qwen3-VL-2B-Instruct weights.
 """
 import argparse
