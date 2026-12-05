@@ -46,9 +46,15 @@ def main():
     p.add_argument("--tokens", type=int, default=256)
     p.add_argument("--device", default="mps")
     p.add_argument("--limit", type=int, default=0)
+    p.add_argument("--sils", default="", help="comma list of silhouette indices to keep, e.g. 0")
+    p.add_argument("--conds", default="", help="comma list of conditions to keep, e.g. solid,arranged")
     p.add_argument("--out", default=str(ROOT / "outputs" / "vlm" / "tiling.jsonl"))
     a = p.parse_args()
     rows = [json.loads(l) for l in (ROOT / "data" / "stimuli" / "manifest.jsonl").read_text().splitlines()]
+    if a.sils:
+        rows = [r for r in rows if r["sil"] in {int(x) for x in a.sils.split(",")}]
+    if a.conds:
+        rows = [r for r in rows if r["cond"] in set(a.conds.split(","))]
     rows = rows[: a.limit or None]
     processor = AutoProcessor.from_pretrained(a.model)
     processor.image_processor.size = {"shortest_edge": a.px**2, "longest_edge": 16384 * a.px**2}
