@@ -7,7 +7,7 @@ dependencies = ["numpy>=1.26", "pillow>=10"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
-models = ["torch>=2.2", "transformers>=5.0"]
+models = ["torch>=2.2", "torchvision", "transformers>=5.0"]
 
 [build-system]
 requires = ["setuptools>=61"]
