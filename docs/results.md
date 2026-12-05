@@ -14,12 +14,12 @@ data, built by `scripts/build_stimuli.py --root data`:
   intact at every n, scrambled disks look like texture blobs, n = 4 leaves visible gaps).
 - photo sanity set: the 40 animal cutouts used as conflict parts, on white, at 448.
 
-models, all on cpu, one process per model so no single job ran past 5 minutes:
+models, all on cpu, one process per model so no single job ran past 5 minutes (times are seconds_per_run in results/pilot_summary.json):
 
 ```
-.venv/bin/python scripts/run_pilot.py --root data --device cpu --models clip-b32 --out outputs/pilot/clip-b32 --summary outputs/pilot/clip-b32/summary.json   # 46 s
-.venv/bin/python scripts/run_pilot.py --root data --device cpu --models dinov2-s --out outputs/pilot/dinov2-s --summary outputs/pilot/dinov2-s/summary.json   # 97 s
-.venv/bin/python scripts/run_pilot.py --root data --device cpu --models clip-b16 --out outputs/pilot/clip-b16 --summary outputs/pilot/clip-b16/summary.json   # 206 s
+.venv/bin/python scripts/run_pilot.py --root data --device cpu --models clip-b32 --out outputs/pilot/clip-b32 --summary outputs/pilot/clip-b32/summary.json   # 45 s
+.venv/bin/python scripts/run_pilot.py --root data --device cpu --models dinov2-s --out outputs/pilot/dinov2-s --summary outputs/pilot/dinov2-s/summary.json   # 96 s
+.venv/bin/python scripts/run_pilot.py --root data --device cpu --models clip-b16 --out outputs/pilot/clip-b16 --summary outputs/pilot/clip-b16/summary.json   # 205 s
 .venv/bin/python scripts/merge_runs.py outputs/pilot/clip-b32 outputs/pilot/clip-b16 outputs/pilot/dinov2-s --summary results/pilot_summary.json
 .venv/bin/python scripts/report.py results/pilot_summary.json > results/pilot_tables.md
 ```
