@@ -88,3 +88,11 @@ tiling curves on objects made of objects.
 - PASR (../PASR): evidence.py pixel-cell masks as a replacement for attribution maps.
 - ideas 3 (zoom for detection) and 8 (find vs read) in ideas.txt: the review suggests this becomes a
   robustness section or follow-up to GATM rather than a separate paper.
+
+## amendments
+
+- 2026-12-05, after the pilot: siglip was in the original spec but is not on disk and is over the
+  download budget (813 mb), so the pilot used clip-b32, clip-b16 and dinov2-small as listed above. the
+  H1 paired test (n=256 minus n=4 at 224) was coded after the run, exactly as defined above; no threshold
+  or definition changed. the H2 test as written favours effective size (7 bins vs 4 part counts); the
+  next run should replace it with a fitted one-parameter curve or a held-out resolution.
