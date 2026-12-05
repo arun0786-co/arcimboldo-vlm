@@ -48,6 +48,24 @@ def main():
             checks[f"{view}|{cond}|{','.join(map(str, ns))}"] = d
             print(f"| {view} | {cond} | {','.join(map(str, ns))} | {d['items']} | {d['diff']:+.2f} | "
                   f"[{d['lo']:+.2f}, {d['hi']:+.2f}] |")
+    print("\nexcess drop: (view - native) on arranged minus (view - native) on the solid silhouette, per "
+          "silhouette, 95% bootstrap. negative = the view hurts the made-of-parts version beyond what it does "
+          "to the plain outline\n")
+    print("| view | n | items | excess | 95% ci |\n|---|---|---|---|---|")
+    for view in ["tile2", "crop"]:
+        for ns in [[16, 64], [4, 16, 64, 256]]:
+            d = V.excess_drop(rows, view, ns)
+            checks[f"excess|{view}|{','.join(map(str, ns))}"] = d
+            print(f"| {view} | {','.join(map(str, ns))} | {d['items']} | {d['diff']:+.2f} | "
+                  f"[{d['lo']:+.2f}, {d['hi']:+.2f}] |")
+    print("\npart count and configural checks per view, paired over silhouettes, 95% bootstrap\n")
+    print("| view | check | diff | 95% ci |\n|---|---|---|---|")
+    for view in VIEWS:
+        h1 = V.pair_diff(rows, view, ("arranged", 256), ("arranged", 4))
+        cf = V.pair_diff(rows, view, ("arranged", 256), ("scrambled", 256))
+        checks[f"h1|{view}"], checks[f"configural256|{view}"] = h1, cf
+        print(f"| {view} | arranged n=256 - n=4 | {h1['diff']:+.2f} | [{h1['lo']:+.2f}, {h1['hi']:+.2f}] |")
+        print(f"| {view} | arranged - scrambled, n=256 | {cf['diff']:+.2f} | [{cf['lo']:+.2f}, {cf['hi']:+.2f}] |")
     print("\npredicted label share per view (all stimuli)\n")
     shares = {v: V.pred_share(rows, v) for v in VIEWS}
     for v in VIEWS:
