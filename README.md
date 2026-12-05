@@ -52,7 +52,10 @@ uv pip install -p .venv -e ".[dev,models]"
 .venv/bin/python scripts/build_stimuli.py --root data          # coco annotations by range request, ~130 images, 650 stimuli
 .venv/bin/python scripts/contact_sheet.py                       # docs/contact_sheet.png
 .venv/bin/python -m pytest -q
-.venv/bin/python scripts/run_pilot.py --root data --device mps  # clip b/32, b/16, dinov2-small
+for m in clip-b32 clip-b16 dinov2-s; do                        # cpu, under 4 min each
+  .venv/bin/python scripts/run_pilot.py --root data --device cpu --models $m --out outputs/pilot/$m --summary outputs/pilot/$m/summary.json
+done
+.venv/bin/python scripts/merge_runs.py outputs/pilot/clip-b32 outputs/pilot/clip-b16 outputs/pilot/dinov2-s
 .venv/bin/python scripts/report.py results/pilot_summary.json > results/pilot_tables.md
 ```
 
@@ -65,5 +68,7 @@ data (coco annotations, ~130 images, rendered stimuli, ~140 mb) lives in `data/`
 
 ## status
 
-see docs/plan.md (pre-registered hypotheses and kill criterion), docs/results.md (what ran and what did
-not) and .bridge/STATUS.md (handoff).
+encoder pilot done (pilot numbers, 50 silhouettes): arranged whole accuracy rises from n=4 to n=256
+(+0.20 clip-b32, +0.18 clip-b16, +0.16 dinov2-small at the 224 view) while part report falls (0.74 ->
+0.28, 0.88 -> 0.30); scrambled parts stay near chance. siglip and the qwen3-vl-2b tiling run have not
+run. details in docs/results.md, plan and kill criterion in docs/plan.md, handoff in .bridge/STATUS.md.
