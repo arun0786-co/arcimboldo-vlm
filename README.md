@@ -59,8 +59,13 @@ done
 .venv/bin/python scripts/report.py results/pilot_summary.json > results/pilot_tables.md
 ```
 
-`scripts/vlm_tiling_stub.py` (qwen3-vl-2b native vs 2x2 tiles vs centre crop, using ../GATM read-only)
-is written but has not been run.
+qwen3-vl-2b native vs 2x2 tiles vs centre crop (heavy, mps, about 33 min for all 650 stimuli; uses
+../GATM read-only):
+
+```
+.venv/bin/python scripts/vlm_tiling_stub.py --out outputs/vlm/full.jsonl
+.venv/bin/python scripts/vlm_report.py outputs/vlm/full.jsonl --summary results/vlm_summary.json > results/vlm_tables.md
+```
 
 data (coco annotations, 127 images, rendered stimuli, ~135 mb) lives in `data/` and is not committed.
 
@@ -70,5 +75,9 @@ data (coco annotations, 127 images, rendered stimuli, ~135 mb) lives in `data/` 
 
 encoder pilot done (pilot numbers, 50 silhouettes): arranged whole accuracy rises from n=4 to n=256
 (+0.20 clip-b32, +0.18 clip-b16, +0.16 dinov2-small at the 224 view) while part report falls (0.74 ->
-0.28, 0.88 -> 0.30); scrambled parts stay near chance. siglip and the qwen3-vl-2b tiling run have not
-run. details in docs/results.md, plan and kill criterion in docs/plan.md, handoff in .bridge/STATUS.md.
+0.28, 0.88 -> 0.30); scrambled parts stay near chance.
+
+qwen3-vl-2b pilot done (650 stimuli, 256 visual tokens per view): native arranged whole accuracy 0.32 ->
+0.48 from n=4 to n=256; 2x2 tiles lower it by 0.24 at n = 16, 64, but plain silhouettes also lose 0.18
+under tiles, and the extra loss for part-made silhouettes (-0.06) has an interval spanning 0. so tiling
+hurts, but mostly because it cuts the outline. siglip and an outline-keeping tiling control have not run. details in docs/results.md, plan and kill criterion in docs/plan.md, handoff in .bridge/STATUS.md.
