@@ -50,3 +50,28 @@ def pred_share(rows, view):
     c = Counter(r["pred"] for r in rows if r["view"] == view)
     n = sum(c.values())
     return {k: v / n for k, v in c.most_common()}
+
+
+def excess_drop(rows, view, ns, base="native"):
+    """per silhouette: [acc(view) - acc(base)] on arranged (mean over ns) minus the same on the solid
+    silhouette, bootstrapped over silhouettes. negative = tiling hurts the made-of-parts version more than
+    the plain outline, i.e. more than cutting the outline alone would explain."""
+    d = {(r["cls"], r["sil"], r["cond"], r["n"], r["view"]): whole(r) for r in rows}
+    out = []
+    for cls, sil in sorted({(r["cls"], r["sil"]) for r in rows}):
+        s = [d.get((cls, sil, "solid", 0, v)) for v in (view, base)]
+        a = [(d.get((cls, sil, "arranged", n, view)), d.get((cls, sil, "arranged", n, base))) for n in ns]
+        a = [x - y for x, y in a if x is not None and y is not None]
+        if None not in s and a:
+            out.append(float(np.mean(a)) - (s[0] - s[1]))
+    lo, hi = bootstrap_mean(out)
+    return {"items": len(out), "diff": float(np.mean(out)) if out else float("nan"), "lo": lo, "hi": hi}
+
+
+def pair_diff(rows, view, a, b):
+    """acc at (cond, n) = a minus acc at b in one view, paired over silhouettes, with a bootstrap interval."""
+    d = {(r["cls"], r["sil"], r["cond"], r["n"]): whole(r) for r in rows if r["view"] == view}
+    units = sorted({k[:2] for k in d if k[:2] + a in d and k[:2] + b in d})
+    diff = [d[u + a] - d[u + b] for u in units]
+    lo, hi = bootstrap_mean(diff)
+    return {"items": len(diff), "diff": float(np.mean(diff)) if diff else float("nan"), "lo": lo, "hi": hi}
