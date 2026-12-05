@@ -27,7 +27,7 @@ def main():
     sheet = Image.new("RGB", (c * (len(COLS) + 1), head + c * len(rows)), "white")
     d = ImageDraw.Draw(sheet)
     for j, (cond, n) in enumerate(COLS + [("arranged", 64)]):
-        d.text((j * c + 3, 1), f"{cond} {n}" if n else cond if j < len(COLS) else "arr 64 @32px", fill="black")
+        d.text((j * c + 3, 1), "arranged 64 @32px" if j == len(COLS) else f"{cond} {n}" if n else cond, fill="black")
     for i, stem in enumerate(rows):
         for j, (cond, n) in enumerate(COLS + [("arranged", 64)]):
             im = Image.open(Path(a.root) / "stimuli" / f"{stem}_{cond}_{n}.png").convert("RGB")
