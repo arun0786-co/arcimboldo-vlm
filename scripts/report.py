@@ -68,6 +68,12 @@ def main():
               f"effective part size in patches (half-octave bins, {len(set(eff_bin))} bins) "
               f"{grouped_r2(y, eff_bin):.2f}; by part count alone {grouped_r2(y, [r['n'] for r in arr]):.2f}; "
               f"by resolution alone {grouped_r2(y, [r['r'] for r in arr]):.2f}\n")
+        for h in s.get("h1", []):
+            if h["model"] == m:
+                pr = "" if h["part_rate_n4"] is None else (
+                    f"; part-report rate n=4 {h['part_rate_n4']:.2f} -> n=256 {h['part_rate_n256']:.2f}")
+                print(f"H1 check (arranged, 224 view, paired over {h['items']} silhouettes): whole acc n=256 minus "
+                      f"n=4 {h['diff']:+.2f} [{h['lo']:+.2f}, {h['hi']:+.2f}]{pr}\n")
         t = {(r["r"], r["n"]): r["whole_acc"] for r in agg if r["model"] == m and r["cond"] == "arranged"}
         print("H3 encoder proxy, whole acc tile2 minus native 448: "
               + ", ".join(f"n={n} {t[('tile2', n)] - t[(448, n)]:+.2f}" for n in NS if ("tile2", n) in t) + "\n")
