@@ -9,7 +9,7 @@ conditions
   arranged   parts packed in the animal's silhouette
   scrambled  the same parts (same cutouts, angles and sizes) packed in a disk of equal area
   conflict   parts are cutouts of another animal class, packed in this silhouette
-  solid      the silhouette filled with the mean color of the arranged image (shape only)
+  solid      the silhouette filled with flat gray (shape only)
 """
 import numpy as np
 from PIL import Image
@@ -49,10 +49,10 @@ def cells(mask, n, seed=0, iters=20, max_points=30000):
     cent = sample[rng.choice(len(sample), n, replace=False)].copy()
     for _ in range(iters):
         lab = _assign(sample, cent)
-        for k in range(n):
-            sel = sample[lab == k]
-            if len(sel):
-                cent[k] = sel.mean(0)
+        cnt = np.bincount(lab, minlength=n)
+        ok = cnt > 0
+        for d in range(2):
+            cent[ok, d] = np.bincount(lab, weights=sample[:, d], minlength=n)[ok] / cnt[ok]
     lab = _assign(pts, cent)
     area = np.bincount(lab, minlength=n).astype(np.float64)
     return cent, area
@@ -88,14 +88,15 @@ def pack(mask, parts, n, seed=0, cover=1.4, clip=True, bg=(255, 255, 255)):
     lay = layout(len(cent), len(parts), seed + 1)
     size = mask.shape[0]
     layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    opaque = [max(1, int((np.asarray(p)[..., 3] > 127).sum())) for p in parts]
     for k in lay["order"]:
         if area[k] == 0:
             continue
-        p = parts[lay["part"][k]].rotate(lay["angle"][k], expand=True, resample=Image.BICUBIC)
-        opaque = max(1, int((np.asarray(p)[..., 3] > 127).sum()))
-        s = np.sqrt(area[k] / opaque) * cover * lay["jitter"][k]
-        w, h = max(1, round(p.width * s)), max(1, round(p.height * s))
-        p = p.resize((w, h), Image.LANCZOS)
+        i = lay["part"][k]
+        # scale first, then rotate: rotation keeps the opaque area, and small parts rotate fast
+        s = np.sqrt(area[k] / opaque[i]) * cover * lay["jitter"][k]
+        p = parts[i].resize((max(1, round(parts[i].width * s)), max(1, round(parts[i].height * s))), Image.LANCZOS)
+        p = p.rotate(lay["angle"][k], expand=True, resample=Image.BICUBIC)
         y, x = cent[k]
         _paste_clipped(layer, p, x, y)
     arr = np.asarray(layer).copy()
