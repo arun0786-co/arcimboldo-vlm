@@ -49,7 +49,7 @@ uv pip install -p .venv -e ".[dev,models]"
 ## how to run
 
 ```
-.venv/bin/python scripts/build_stimuli.py --root data          # coco annotations by range request, ~130 images, 650 stimuli
+.venv/bin/python scripts/build_stimuli.py --root data          # coco annotations by range request, 127 images, 650 stimuli
 .venv/bin/python scripts/contact_sheet.py                       # docs/contact_sheet.png
 .venv/bin/python -m pytest -q
 for m in clip-b32 clip-b16 dinov2-s; do                        # cpu, under 4 min each
@@ -62,7 +62,7 @@ done
 `scripts/vlm_tiling_stub.py` (qwen3-vl-2b native vs 2x2 tiles vs centre crop, using ../GATM read-only)
 is written but has not been run.
 
-data (coco annotations, ~130 images, rendered stimuli, ~140 mb) lives in `data/` and is not committed.
+data (coco annotations, 127 images, rendered stimuli, ~135 mb) lives in `data/` and is not committed.
 
 ![example stimuli](docs/contact_sheet.png)
 
