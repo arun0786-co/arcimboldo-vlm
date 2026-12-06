@@ -116,3 +116,8 @@ tiling curves on objects made of objects.
     scored by word lists in src/arcim/openended.py (whole, part, other animal, any animal word). predicted:
     tile2 raises the part-word rate and lowers the whole-word rate relative to native; tile2g less so.
   - second vlm: qwen2.5-vl-3b-instruct (px 28), same views, if it fits in fp16 without nonfinite logits.
+- 2026-12-07, after the second round's outputs were seen (post hoc, not part of the pre-registered tests):
+  qwen3 solid accuracy at thumb@1024 (196 tokens, the unresized 448 render) was 0.33 against 0.53-0.55 at
+  other budgets. a control ran native at 144/169/196/225/256 tokens on solid and arranged stimuli (job
+  118716) to see whether the dip is tied to 196 tokens. it is (results.md); the T = 1024 thumb and tile2g
+  contrasts for qwen3 are reported but not interpreted. no pre-registered test or threshold changed.
