@@ -1,0 +1,30 @@
+#!/bin/bash
+# one vlm shard on a 2080 ti. arguments go to scripts/vlm_run.py, e.g.
+#   ada-connect submit --push jobs/vlm.sh --mode choice --budgets 64,256,1024 --shard 0/4 --out outputs/vlm2/qwen3/choice_0.jsonl
+#SBATCH --job-name=arcim-vlm
+#SBATCH --account=research
+#SBATCH --partition=u22
+#SBATCH --gres=gpu:1
+#SBATCH --constraint=2080ti
+#SBATCH --exclude=gnode042,gnode053
+#SBATCH -c 6
+#SBATCH --mem=24G
+#SBATCH --time=06:00:00
+#SBATCH -o logs/%x_%j.out
+#SBATCH -e logs/%x_%j.out
+
+set -uo pipefail
+source /home2/arun0786/envs/research/bin/activate
+export HF_HOME=/home2/arun0786/.cache/huggingface
+# the token stored in HF_HOME has expired; with it public downloads fail with 401.
+export HF_HUB_DISABLE_IMPLICIT_TOKEN=1
+export PYTHONPATH=src${PYTHONPATH:+:$PYTHONPATH}
+export PYTHONUNBUFFERED=1
+echo "job $SLURM_JOB_ID on $(hostname), $(date)"
+nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
+python -c "import torch, transformers; print('torch', torch.__version__, 'transformers', transformers.__version__)"
+python scripts/vlm_run.py "$@"
+rc=$?
+nvidia-smi --query-gpu=memory.used --format=csv,noheader
+echo "exit $rc, done $(date)"
+exit $rc
