@@ -131,6 +131,19 @@ def choice_report(rows, summary, mac_rows):
                 tb[f"{a}-{c}"] = d
                 print(f"| {v} | {hi} - {lo} | {fmt(d['arranged'])} | {fmt(d['solid'])} | {fmt(d['excess'])} |")
         print()
+    if len(nat) > 1:
+        print("conflict stimuli (another animal's cutouts as parts), native, paired over silhouettes:\n")
+        print("| T high - T low | n | whole | part animal |\n|---|---|---|---|")
+        for hi, lo in [(budgets[-1], budgets[0]), (256, budgets[0]), (budgets[-1], 256)]:
+            a, c = f"native@{hi}", f"native@{lo}"
+            if hi == lo or a not in nat or c not in nat:
+                continue
+            for ns in (MID, [256]):
+                w = V.view_diff(rows, a, "conflict", ns, c)
+                pa = V.view_diff(rows, a, "conflict", ns, c, f=V.part)
+                tb[f"conflict|{a}-{c}|{','.join(map(str, ns))}"] = {"whole": w, "part": pa}
+                print(f"| {hi} - {lo} | {','.join(map(str, ns))} | {fmt(w)} | {fmt(pa)} |")
+        print()
     summary["choice"]["budget"] = tb
 
     print("### part count and configural checks, T = 256\n")
