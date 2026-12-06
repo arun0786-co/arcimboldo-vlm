@@ -22,6 +22,7 @@ export PYTHONPATH=src${PYTHONPATH:+:$PYTHONPATH}
 export PYTHONUNBUFFERED=1
 echo "job $SLURM_JOB_ID on $(hostname), $(date)"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
+df -h /ssd_scratch /scratch /tmp 2>/dev/null | tail -n +2
 python -c "import torch, transformers; print('torch', torch.__version__, 'transformers', transformers.__version__)"
 python scripts/vlm_run.py "$@"
 rc=$?
