@@ -97,3 +97,22 @@ tiling curves on objects made of objects.
   H1 paired test (n=256 minus n=4 at 224) was coded after the run, exactly as defined above; no threshold
   or definition changed. the H2 test as written favours effective size (7 bins vs 4 part counts); the
   next run should replace it with a fitted one-parameter curve or a held-out resolution.
+- 2026-12-06, before the second vlm round (written before any of its outputs were seen):
+  - stimuli: 20 silhouettes per class (the first 5 unchanged, 15 more coco val2017 instances taken after
+    the conflict-part instances, same selection rule), 2600 stimuli. the extra instances are smaller in
+    coco, so the old 5 and new 15 are also reported separately.
+  - runs on ada (2080 ti, fp16, nonfinite logits recorded). views at budget T (src/arcim/views.py):
+    native, tile2 (quarters, T/4 each), tileov (overlapping 3/4-side tiles, T/4 each), thumb (whole at
+    T/5), tile2g (thumb + quarters, T/5 each), crop. T = 64, 256, 1024.
+  - strong H3, primary test: qwen3-vl-2b, T = 256, arranged n = 16, 64, excess of (tile2g - thumb) over
+    the same difference on the solid silhouette, per silhouette, 95% bootstrap over 200 silhouettes.
+    strong H3 is supported if the interval is below 0 (adding legible tiles to a view that keeps the
+    outline hurts the made-of-parts whole more than the plain outline). an interval spanning 0 with a
+    point estimate near 0 counts against it. secondary: the same excess for tile2g, tileov and tile2 vs
+    native, the other budgets, the second vlm, and the open-ended whole-word rate.
+  - vlm H2 (token budget): native arranged whole accuracy at n = 16, 64, T = 1024 minus T = 64, as an
+    excess over the solid change. H1 predicts negative (more tokens make parts bigger in patches).
+  - open-ended: neutral prompt "What is in this image? Answer in a few words.", greedy, 20 new tokens,
+    scored by word lists in src/arcim/openended.py (whole, part, other animal, any animal word). predicted:
+    tile2 raises the part-word rate and lowers the whole-word rate relative to native; tile2g less so.
+  - second vlm: qwen2.5-vl-3b-instruct (px 28), same views, if it fits in fp16 without nonfinite logits.
