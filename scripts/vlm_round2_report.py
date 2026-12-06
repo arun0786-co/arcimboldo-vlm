@@ -57,6 +57,8 @@ def acc_table(rows, cols, f, conds=NS, rate=False):
     for cond, ns in conds.items():
         for n in ns:
             vals = [g.get((c, cond, n)) for c in cols]
+            if not any(vals):
+                continue
             lines.append(f"| {cond} | {n} | " + " | ".join("" if not v else f"{np.mean(v):.2f}" for v in vals) + " |")
     return "\n".join(lines)
 
@@ -82,9 +84,10 @@ def choice_report(rows, summary, mac_rows):
         for k, c in V.cells([r for r in rows if r["budget"] == b]).items():
             cells["|".join(map(str, k))] = c
     summary["choice"]["cells"] = cells
-    print("### part-animal report on conflict stimuli\n")
-    cols = [c for b in budgets for c in keys_present(rows, b)]
-    print(acc_table(rows, cols, V.part, {"conflict": ALL}) + "\n")
+    if any(r["cond"] == "conflict" for r in rows):
+        print("### part-animal report on conflict stimuli\n")
+        cols = [c for b in budgets for c in keys_present(rows, b)]
+        print(acc_table(rows, cols, V.part, {"conflict": ALL}) + "\n")
 
     print("### H3: view minus base, paired over silhouettes (items), 95% bootstrap\n")
     print("excess = (view - base) on arranged minus (view - base) on the solid silhouette, per silhouette.\n")
@@ -122,7 +125,7 @@ def choice_report(rows, summary, mac_rows):
     if len(nat) > 1:
         print("| view | T high - T low | arranged n=16,64 | solid | excess n=16,64 |\n|---|---|---|---|---|")
         for v in ["native", "tile2", "tile2g", "thumb"]:
-            for hi, lo in [(budgets[-1], budgets[0]), (budgets[-1], 256), (256, budgets[0])]:
+            for hi, lo in dict.fromkeys([(budgets[-1], budgets[0]), (budgets[-1], 256), (256, budgets[0])]):
                 a, c = f"{v}@{hi}", f"{v}@{lo}"
                 if hi == lo or a not in {r["view"] for r in rows} or c not in {r["view"] for r in rows}:
                     continue
@@ -131,10 +134,10 @@ def choice_report(rows, summary, mac_rows):
                 tb[f"{a}-{c}"] = d
                 print(f"| {v} | {hi} - {lo} | {fmt(d['arranged'])} | {fmt(d['solid'])} | {fmt(d['excess'])} |")
         print()
-    if len(nat) > 1:
+    if len(nat) > 1 and any(r["cond"] == "conflict" for r in rows):
         print("conflict stimuli (another animal's cutouts as parts), native, paired over silhouettes:\n")
         print("| T high - T low | n | whole | part animal |\n|---|---|---|---|")
-        for hi, lo in [(budgets[-1], budgets[0]), (256, budgets[0]), (budgets[-1], 256)]:
+        for hi, lo in dict.fromkeys([(budgets[-1], budgets[0]), (256, budgets[0]), (budgets[-1], 256)]):
             a, c = f"native@{hi}", f"native@{lo}"
             if hi == lo or a not in nat or c not in nat:
                 continue
@@ -143,6 +146,16 @@ def choice_report(rows, summary, mac_rows):
                 pa = V.view_diff(rows, a, "conflict", ns, c, f=V.part)
                 tb[f"conflict|{a}-{c}|{','.join(map(str, ns))}"] = {"whole": w, "part": pa}
                 print(f"| {hi} - {lo} | {','.join(map(str, ns))} | {fmt(w)} | {fmt(pa)} |")
+        print()
+    if len(nat) > 3:  # fine sweeps: each budget against the next one, native only
+        print("adjacent budgets, native:\n")
+        print("| T high - T low | arranged n=16,64 | solid | excess n=16,64 |\n|---|---|---|---|")
+        for lo, hi in zip(budgets, budgets[1:]):
+            a, c = f"native@{hi}", f"native@{lo}"
+            d = {"arranged": V.view_diff(rows, a, "arranged", MID, c), "solid": V.view_diff(rows, a, "solid", [0], c),
+                 "excess": V.excess_drop(rows, a, MID, c)}
+            tb[f"adjacent|{a}-{c}"] = d
+            print(f"| {hi} - {lo} | {fmt(d['arranged'])} | {fmt(d['solid'])} | {fmt(d['excess'])} |")
         print()
     summary["choice"]["budget"] = tb
 
