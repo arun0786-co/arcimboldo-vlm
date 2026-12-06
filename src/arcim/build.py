@@ -17,10 +17,12 @@ N_PARTS = (4, 16, 64, 256)
 RESOLUTIONS = (32, 64, 128, 224, 448)
 
 
-def fetch_assets(root, n_sil=5, n_animal_parts=4, n_food_parts=8, animal_min_area=6000, food_min_area=1500):
+def fetch_assets(root, n_sil=5, n_animal_parts=4, n_food_parts=8, animal_min_area=6000, food_min_area=1500,
+                 n_extra_sil=0):
     """pick silhouettes and part cutouts, download only their images, save masks and cutouts.
     animal instances 0..n_sil-1 become silhouettes, the next n_animal_parts become conflict parts, so a
-    stimulus never uses its own instance as a part."""
+    stimulus never uses its own instance as a part. n_extra_sil more instances after those become
+    silhouettes n_sil, n_sil + 1, ..., so adding silhouettes leaves the first ones and the parts as they were."""
     root = Path(root)
     coco = C.Coco(C.fetch_annotations(root / "coco"))
     (root / "assets" / "masks").mkdir(parents=True, exist_ok=True)
@@ -28,17 +30,17 @@ def fetch_assets(root, n_sil=5, n_animal_parts=4, n_food_parts=8, animal_min_are
     index = []
     for name in C.ANIMALS + C.FOODS:
         is_animal = name in C.ANIMALS
-        k = n_sil + n_animal_parts if is_animal else n_food_parts
+        k = n_sil + n_animal_parts + n_extra_sil if is_animal else n_food_parts
         anns = C.select(coco, name, k, min_area=animal_min_area if is_animal else food_min_area)
         if len(anns) < k:
             raise RuntimeError(f"only {len(anns)} clean instances of {name}")
         for i, a in enumerate(anns):
             path = C.fetch_image(coco, a["image_id"], root / "coco" / "val2017")
             m = C.instance_mask(coco, a)
-            role = "silhouette" if is_animal and i < n_sil else "part"
+            role, si = asset_role(i, is_animal, n_sil, n_animal_parts)
             if role == "silhouette":
                 sil = S.normalize_mask(m)
-                Image.fromarray((sil * 255).astype(np.uint8)).save(root / "assets" / "masks" / f"{name}_{i}.png")
+                Image.fromarray((sil * 255).astype(np.uint8)).save(root / "assets" / "masks" / f"{name}_{si}.png")
             else:
                 j = i - n_sil if is_animal else i
                 C.cutout(Image.open(path), m, a["bbox"]).save(root / "assets" / "parts" / f"{name}_{j}.png")
@@ -46,6 +48,17 @@ def fetch_assets(root, n_sil=5, n_animal_parts=4, n_food_parts=8, animal_min_are
                           "file_name": coco.images[a["image_id"]]["file_name"], "area": a["area"]})
     (root / "assets" / "index.json").write_text(json.dumps(index, indent=1))
     return index
+
+
+def asset_role(i, is_animal, n_sil, n_animal_parts):
+    """("silhouette", index) or ("part", None) for the i-th selected instance of a class."""
+    if not is_animal:
+        return "part", None
+    if i < n_sil:
+        return "silhouette", i
+    if i < n_sil + n_animal_parts:
+        return "part", None
+    return "silhouette", i - n_animal_parts
 
 
 def load_mask(root, name, i):
