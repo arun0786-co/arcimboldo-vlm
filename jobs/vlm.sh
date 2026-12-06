@@ -1,6 +1,7 @@
 #!/bin/bash
-# one vlm shard on a 2080 ti. arguments go to scripts/vlm_run.py, e.g.
+# vlm shards on a 2080 ti. arguments go to scripts/vlm_run.py, e.g.
 #   ada-connect submit --push jobs/vlm.sh --mode choice --budgets 64,256,1024 --shard 0/4 --out outputs/vlm2/qwen3/choice_0.jsonl
+# several runs in one job (fewer slots under the per-user submit limit): separate them with ::
 #SBATCH --job-name=arcim-vlm
 #SBATCH --account=research
 #SBATCH --partition=u22
@@ -24,8 +25,18 @@ echo "job $SLURM_JOB_ID on $(hostname), $(date)"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
 df -h /ssd_scratch /scratch /tmp 2>/dev/null | tail -n +2
 python -c "import torch, transformers; torch.zeros(1).cuda(); print('torch', torch.__version__, 'transformers', transformers.__version__, torch.cuda.get_device_name())" || exit 3
-python scripts/vlm_run.py "$@"
-rc=$?
-nvidia-smi --query-gpu=memory.used --format=csv,noheader
+rc=0
+run=()
+for a in "$@" ::; do
+    if [ "$a" = "::" ]; then
+        if [ ${#run[@]} -gt 0 ]; then
+            echo "run: ${run[*]}"
+            python scripts/vlm_run.py "${run[@]}" || rc=$?
+        fi
+        run=()
+    else
+        run+=("$a")
+    fi
+done
 echo "exit $rc, done $(date)"
 exit $rc
