@@ -80,4 +80,16 @@ encoder pilot done (pilot numbers, 50 silhouettes): arranged whole accuracy rise
 qwen3-vl-2b pilot done (650 stimuli, 256 visual tokens per view): native arranged whole accuracy 0.32 ->
 0.48 from n=4 to n=256; 2x2 tiles lower it by 0.24 at n = 16, 64, but plain silhouettes also lose 0.18
 under tiles, and the extra loss for part-made silhouettes (-0.06) has an interval spanning 0. so tiling
-hurts, but mostly because it cuts the outline. siglip and an outline-keeping tiling control have not run. details in docs/results.md, plan and kill criterion in docs/plan.md, handoff in .bridge/STATUS.md.
+hurts, but mostly because it cuts the outline.
+
+second vlm round on ada (pilot, 200 silhouettes, qwen3-vl-2b and qwen2.5-vl-3b, fp16 on 2080 ti): tiling that
+keeps the outline (tiles plus a global thumbnail, or overlapping tiles) removes almost all of the drop
+(qwen3 arranged: plain tiles -0.23, tiles plus thumbnail -0.02 vs native at 256 tokens). the pre-registered
+strong-H3 test (extra drop for part-made silhouettes when tiles are added to the thumbnail) is -0.01
+[-0.05, +0.03] for qwen3 and -0.01 [-0.04, +0.03] for qwen2.5, so strong H3 is not supported. open-ended
+answers mostly name the parts (food words in 0.76-0.99 of arranged answers at n <= 64). the token budget
+sweep (64 to 1024) is flat for qwen3 and lowers the part-made whole for qwen2.5 (excess -0.07 [-0.14, -0.01]).
+
+ada runs: `jobs/build.sh` (stimuli built on ada) and `jobs/vlm.sh` (arguments go to scripts/vlm_run.py), then
+`scripts/vlm_round2_report.py`. siglip has not run. details in docs/results.md, plan and kill criterion in
+docs/plan.md, handoff in .bridge/STATUS.md.
