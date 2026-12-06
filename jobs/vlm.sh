@@ -6,7 +6,7 @@
 #SBATCH --partition=u22
 #SBATCH --gres=gpu:1
 #SBATCH --constraint=2080ti
-#SBATCH --exclude=gnode042,gnode053
+#SBATCH --exclude=gnode042,gnode053,gnode066
 #SBATCH -c 6
 #SBATCH --mem=24G
 #SBATCH --time=06:00:00
@@ -23,7 +23,7 @@ export PYTHONUNBUFFERED=1
 echo "job $SLURM_JOB_ID on $(hostname), $(date)"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
 df -h /ssd_scratch /scratch /tmp 2>/dev/null | tail -n +2
-python -c "import torch, transformers; print('torch', torch.__version__, 'transformers', transformers.__version__)"
+python -c "import torch, transformers; torch.zeros(1).cuda(); print('torch', torch.__version__, 'transformers', transformers.__version__, torch.cuda.get_device_name())" || exit 3
 python scripts/vlm_run.py "$@"
 rc=$?
 nvidia-smi --query-gpu=memory.used --format=csv,noheader
