@@ -160,3 +160,197 @@ tiling part of the claim, though, is so far not separable from solid-outline acc
 
 not run: tiles + global thumbnail control, other token budgets (--tokens), open-ended answers, a second
 vlm, more than one seed or prompt.
+
+## second vlm round on ada (pilot, 2026-12-06/07)
+
+pre-registered in docs/plan.md (amendment 2026-12-06) before any output was seen. full tables:
+results/vlm2_qwen3_tables.md, results/vlm2_qwen25_tables.md, results/vlm2_qwen3_fine_tables.md; aggregates in the
+matching *_summary.json. raw rows (outputs/vlm2/) are not committed.
+
+### what ran
+
+- stimuli: 200 silhouettes (20 per class: the first 5 unchanged plus 15 more coco val2017 instances), 2600
+  stimuli, built on ada by `jobs/build.sh` (job 118038, cpu, gnode007, 24 min). coco data on ada: annotations by
+  range request (7.3 mb fetched of the 252.9 mb zip) plus 274 images, 71 mb in data/coco; stimuli 316 mb, made
+  on ada so nothing large was pushed. md5 lists in data/stimuli_md5.txt and data/assets_md5.txt on ada.
+- models: Qwen/Qwen3-VL-2B-Instruct (px 32) and Qwen/Qwen2.5-VL-3B-Instruct (px 28), fp16 on rtx 2080 ti
+  (`--constraint=2080ti`, every log prints the gpu name; all were 2080 ti). shared env torch 2.14.1+cu126,
+  transformers 5.22.1.
+- views at budget T (src/arcim/views.py): native, tile2 (quarters at T/4), tileov (overlapping 3/4-side tiles
+  at T/4), thumb (whole at T/5), tile2g (thumb plus quarters at T/5 each, the outline-keeping tiling), crop.
+  T = 64, 256, 1024. the processor's token counts matched the expected counts in every row.
+- forced choice (10 letters) for all views and budgets; open-ended ("What is in this image? Answer in a few
+  words.", greedy, 20 tokens) for native, tile2, thumb, tile2g at all T for qwen3 (plus tileov at 256), and
+  at T = 256 only for qwen2.5.
+
+```
+ada-connect submit --push jobs/build.sh
+ada-connect submit -c 4 jobs/vlm.sh --mode choice --budgets 64,256,1024 --shard i/4 --out outputs/vlm2/qwen3/choice_i.jsonl
+ada-connect submit jobs/vlm.sh --mode open --budgets 64,256,1024 --views native,tile2,tileov,thumb,tile2g --views-at "64:native,tile2,thumb,tile2g;1024:native,tile2,thumb,tile2g" --shard i/4 --out outputs/vlm2/qwen3/open_i.jsonl
+ada-connect submit jobs/vlm.sh --model Qwen/Qwen2.5-VL-3B-Instruct --mode choice --budgets 64,256,1024 --shard i/4 --out outputs/vlm2/qwen25/choice_i.jsonl :: --model Qwen/Qwen2.5-VL-3B-Instruct --mode open --budgets 256 --views native,tile2,thumb,tile2g --shard j/3 --out outputs/vlm2/qwen25/open_j.jsonl
+ada-connect pull results --apply          # then md5sum on ada vs md5 -r here: all 19 files matched
+.venv/bin/python scripts/vlm_round2_report.py outputs/vlm2/qwen3/*.jsonl --summary results/vlm2_qwen3_summary.json --mac outputs/vlm/full.jsonl > results/vlm2_qwen3_tables.md
+.venv/bin/python scripts/vlm_round2_report.py outputs/vlm2/qwen25/*.jsonl --summary results/vlm2_qwen25_summary.json > results/vlm2_qwen25_tables.md
+```
+
+(all vlm jobs were submitted with -c 4; the fine control used `submit -c 4 -t 01:30:00 jobs/vlm.sh --budgets 144,169,196,225,256 --views native --conds solid,arranged --out outputs/vlm2/qwen3_fine/choice.jsonl`. the report commands also pass --note with the job ids; the exact lines are in .bridge/STATUS.md.)
+
+| job | what | node | wall |
+|---|---|---|---|
+| 118501, 118503, 118505, 118507 | qwen3 choice, shards 0-3 | gnode046, 065, 043, 060 | 28-33 min each |
+| 118511, 118513, 118516, 118521 | qwen3 open, shards 0-3 | gnode046, 043, 060, 046 | 63-68 min each |
+| 118545 | qwen2.5 choice shard 0 | gnode043 | 47 min |
+| 118547, 118562, 118581 | qwen2.5 choice shard 1-3, then open shard 0-2 | gnode060, 046, 046 | 61-75 min each |
+| 118716 | qwen3 fine budget control (below) | gnode046 | 8.6 min |
+
+- nonfinite logits: 0 of 46800 choice rows and 0 of 33800 open rows for qwen3; 2 of 46800 choice rows and 0 of
+  10400 open rows for qwen2.5 (fp16). the 2 rows are kept; they cannot move any reported number by more than 0.01.
+- check against the first run: on the same 650 stimuli and views at T = 256, the ada fp16 qwen3 answers equal
+  the mac bf16 answers on 0.97 (native), 0.96 (tile2) and 0.98 (crop) of stimuli, and whole accuracy is the
+  same to two decimals (0.27, 0.12, 0.13 over all conditions).
+
+### numbers (pilot, 200 silhouettes, one seed, one prompt)
+
+qwen3-vl-2b whole accuracy at T = 256 (chance 0.10):
+
+| cond | n | native | tile2 | tileov | thumb | tile2g | crop |
+|---|---|---|---|---|---|---|---|
+| solid | 0 | 0.53 | 0.32 | 0.53 | 0.55 | 0.55 | 0.36 |
+| arranged | 4 | 0.32 | 0.13 | 0.26 | 0.33 | 0.29 | 0.13 |
+| arranged | 16 | 0.34 | 0.12 | 0.29 | 0.34 | 0.34 | 0.12 |
+| arranged | 64 | 0.46 | 0.20 | 0.41 | 0.43 | 0.41 | 0.18 |
+| arranged | 256 | 0.50 | 0.23 | 0.46 | 0.50 | 0.50 | 0.28 |
+| scrambled | 4-256 | 0.09-0.12 | 0.10-0.12 | 0.10-0.12 | 0.10-0.12 | 0.08-0.12 | 0.10-0.12 |
+
+qwen2.5-vl-3b whole accuracy at T = 256:
+
+| cond | n | native | tile2 | tileov | thumb | tile2g | crop |
+|---|---|---|---|---|---|---|---|
+| solid | 0 | 0.43 | 0.15 | 0.46 | 0.47 | 0.47 | 0.19 |
+| arranged | 4 | 0.12 | 0.14 | 0.20 | 0.23 | 0.20 | 0.13 |
+| arranged | 16 | 0.12 | 0.15 | 0.20 | 0.23 | 0.23 | 0.12 |
+| arranged | 64 | 0.15 | 0.15 | 0.27 | 0.28 | 0.27 | 0.12 |
+| arranged | 256 | 0.22 | 0.13 | 0.34 | 0.40 | 0.41 | 0.12 |
+
+qwen2.5 is weaker on these stimuli: at native T = 256 its arranged accuracy is near chance, and a smaller view
+(thumb, 49 tokens) does better than native (256 tokens). its labels lean to "elephant" (0.55 of native@256
+answers).
+
+### pre-registered tests
+
+paired over silhouettes, 95% percentile bootstrap. excess = (view - base) on arranged minus (view - base) on
+the solid silhouette, per silhouette; negative means the change hurts the part-made whole more than the plain
+outline.
+
+**strong H3, primary** (tile2g - thumb, T = 256, arranged n = 16, 64, excess):
+
+| model | arranged | solid | excess (200 sil) | old 50 | new 150 |
+|---|---|---|---|---|---|
+| qwen3-vl-2b | -0.01 [-0.03, +0.02] | +0.01 [-0.03, +0.04] | -0.01 [-0.05, +0.03] | +0.03 [-0.05, +0.13] | -0.03 [-0.07, +0.02] |
+| qwen2.5-vl-3b | -0.01 [-0.04, +0.01] | -0.01 [-0.03, +0.02] | -0.01 [-0.04, +0.03] | -0.01 [-0.07, +0.05] | -0.01 [-0.05, +0.04] |
+
+the interval spans 0 with a point estimate near 0 for both models, which the plan counts against strong H3.
+adding four legible quarter tiles to a view that already shows the outline does not lower whole accuracy on
+part-made silhouettes (the interval rules out an extra drop larger than 0.05).
+
+secondary H3 contrasts, excess at n = 16, 64 (full list in the tables):
+
+| model | T | tile2 - native | tileov - native | tile2g - native | tile2g - thumb |
+|---|---|---|---|---|---|
+| qwen3 | 64 | -0.01 [-0.10, +0.07] | -0.05 [-0.11, +0.02] | -0.02 [-0.09, +0.05] | +0.02 [-0.02, +0.07] |
+| qwen3 | 256 | -0.03 [-0.12, +0.05] | -0.05 [-0.12, +0.02] | -0.04 [-0.10, +0.02] | -0.01 [-0.05, +0.03] |
+| qwen3 | 1024 | -0.05 [-0.12, +0.03] | +0.01 [-0.05, +0.08] | +0.11 [+0.04, +0.18]* | -0.07 [-0.13, -0.01]* |
+| qwen2.5 | 64 | +0.16 [+0.09, +0.23] | +0.02 [-0.05, +0.09] | -0.01 [-0.08, +0.04] | +0.01 [-0.03, +0.05] |
+| qwen2.5 | 256 | +0.30 [+0.23, +0.37] | +0.07 [+0.00, +0.14] | +0.08 [+0.01, +0.14] | -0.01 [-0.04, +0.03] |
+| qwen2.5 | 1024 | +0.21 [+0.14, +0.28] | +0.04 [-0.02, +0.11] | +0.04 [-0.02, +0.11] | +0.01 [-0.02, +0.04] |
+
+\* driven by a solid-only artifact of the qwen3 thumbnail at T = 1024, see the control below; not evidence
+for or against H3. the positive qwen2.5 tile2 and crop values are a floor effect: its native arranged accuracy
+is already near chance, so tiles can only lower the solid score.
+
+what the outline-keeping controls show (qwen3, T = 256, arranged n = 16, 64): plain tiles lose 0.23
+[0.17, 0.31] against native, overlapping tiles 0.04 [-0.01, 0.09], tiles plus thumbnail 0.02 [-0.02, 0.06]. so
+almost all of the first round's tiling drop came from cutting the outline. the solid silhouettes drop just as
+much under plain tiles (-0.20), and the excess for plain tiles with 200 silhouettes is -0.03 [-0.12, +0.05]
+(first round, 50 silhouettes: -0.06 [-0.22, +0.11]).
+
+**vlm H2, token budget** (native, T = 1024 - 64, arranged n = 16, 64, excess over solid; predicted negative):
+
+| model | arranged | solid | excess |
+|---|---|---|---|
+| qwen3-vl-2b | -0.03 [-0.07, +0.02] | -0.01 [-0.06, +0.04] | -0.01 [-0.07, +0.05] |
+| qwen2.5-vl-3b | -0.10 [-0.15, -0.05] | -0.03 [-0.07, +0.03] | -0.07 [-0.14, -0.01] |
+
+qwen3: flat. qwen2.5: in the predicted direction, interval just below 0. more tokens do make the parts more
+legible in both models: on conflict stimuli (another animal's cutouts as parts) at n = 16, 64, the
+part-animal choice rises by +0.41 [+0.36, +0.46] (qwen3) and +0.48 [+0.42, +0.53] (qwen2.5) from T = 64 to
+1024, and whole accuracy falls by 0.11 and 0.09.
+
+**H1 shape and configural check** (T = 256, native): arranged n = 256 minus n = 4: qwen3 +0.18 [+0.11, +0.27],
+qwen2.5 +0.10 [+0.04, +0.17]. arranged minus scrambled at n = 256: +0.40 [+0.32, +0.47] and +0.11
+[+0.06, +0.17]. scrambled stays at chance for every view, budget and model.
+
+### open-ended answers
+
+scored by word lists (src/arcim/openended.py). the models mostly name the parts: at T = 256, native, arranged
+n = 16 / 64, the answer names the food in 0.96 / 0.76 (qwen3) and 0.99 / 0.94 (qwen2.5) of cases, and names the
+silhouette animal in 0.04 / 0.23 and 0.00 / 0.01. common qwen3 answers at n = 64 are "fruit", "broccoli",
+"oranges", "food"; scrambled stimuli almost never get an animal word (at most 0.03).
+
+whole-word rate, view minus base, arranged n = 16, 64 (T = 256):
+
+| model | contrast | arranged | solid | excess |
+|---|---|---|---|---|
+| qwen3 | tile2 - native | -0.13 [-0.17, -0.10] | -0.28 [-0.34, -0.21] | +0.14 [+0.08, +0.21] |
+| qwen3 | tile2g - native | -0.03 [-0.06, +0.00] | -0.03 [-0.09, +0.03] | +0.00 [-0.06, +0.07] |
+| qwen3 | tile2g - thumb | -0.09 [-0.12, -0.06] | -0.10 [-0.15, -0.06] | +0.02 [-0.03, +0.08] |
+| qwen2.5 | tile2 - native | -0.00 [-0.01, +0.00] | -0.26 [-0.32, -0.19] | +0.25 [+0.19, +0.32] |
+| qwen2.5 | tile2g - native | +0.04 [+0.02, +0.06] | +0.01 [-0.04, +0.07] | +0.02 [-0.03, +0.07] |
+| qwen2.5 | tile2g - thumb | -0.07 [-0.10, -0.04] | -0.01 [-0.04, +0.03] | -0.07 [-0.12, -0.02] |
+
+part-word rate on arranged n = 16, 64, view minus native at T = 256: qwen3 tile2 +0.14 [+0.10, +0.17], tile2g
++0.12 [+0.09, +0.15], thumb -0.30 [-0.35, -0.25]; qwen2.5 tile2 +0.01 [-0.01, +0.03] (already 0.97 at native),
+tile2g -0.12 [-0.16, -0.09], thumb -0.49 [-0.55, -0.44].
+
+the prediction (tile2 raises part words and lowers whole words, tile2g less so) holds for qwen3 in raw rates,
+but the whole-word drop under tile2 is smaller than the solid drop, so it is not an excess. the one secondary
+result in the strong-H3 direction is qwen2.5 open-ended tile2g - thumb: adding tiles to the thumbnail lowers
+the whole-word rate on arranged by 0.07 with no solid change. this is one of about 20 secondary contrasts and
+was not replicated by qwen3 (+0.02), so it is weak evidence.
+
+### control: the qwen3 thumbnail at T = 1024 (not pre-registered)
+
+qwen3 solid accuracy for thumb@1024 was 0.33, against 0.53-0.55 for thumb at 64 and 256 and for native at all
+budgets. thumb@1024 has 196 tokens, a 448 px image, which is exactly the render size, so the stimulus reaches
+the model unresized; the tile2g@1024 thumbnail is the same image. job 118716 ran qwen3 native on solid and
+arranged stimuli at 144, 169, 196, 225 and 256 tokens (384 to 512 px):
+
+| tokens | 144 | 169 | 196 | 225 | 256 |
+|---|---|---|---|---|---|
+| solid | 0.52 | 0.52 | 0.33 | 0.51 | 0.53 |
+| arranged n=16 | 0.34 | 0.33 | 0.31 | 0.34 | 0.34 |
+| arranged n=64 | 0.43 | 0.43 | 0.41 | 0.46 | 0.46 |
+
+solid 196 - 169: -0.19 [-0.25, -0.13]; 225 - 196: +0.18 [+0.12, +0.24]; arranged n = 16, 64 moves by at most
+0.04. so the dip is specific to the plain gray silhouette at the unresized 448 px size, and it is the source
+of the T = 1024 thumb and tile2g excess values marked * above. the cause was not tested further. qwen2.5's
+196-token thumbnail is 392 px (resized) and shows no dip (solid 0.49). the primary test at T = 256 uses a
+49-token (224 px) thumbnail and is not affected.
+
+### verdict after round 2
+
+- H3 weak sense (plain tiling lowers whole accuracy): replicated for qwen3 with 200 silhouettes (-0.23).
+- H3 strong sense (an extra drop for part-made silhouettes beyond the solid-silhouette drop): not supported.
+  the pre-registered test gives -0.01 [-0.05, +0.03] (qwen3) and -0.01 [-0.04, +0.03] (qwen2.5); the
+  outline-keeping tilings (tile2g, tileov) remove almost all of the drop. the round 1 tiling effect was the
+  outline being cut.
+- vlm H2 (more tokens hurt the part-made whole beyond solid): qwen3 flat, qwen2.5 -0.07 [-0.14, -0.01]. mixed.
+- H1 shape (more, smaller parts help the whole): holds in both vlms.
+- kill criterion: not met (whole accuracy depends on part count and scrambled stays at chance), but the
+  tiling claim, the part the project was built around, did not survive the control.
+
+### not run
+
+- other prompts or seeds; human baseline; diffusion-rendered stimuli; siglip encoders.
+- open-ended qwen2.5 at T = 64 and 1024, and tileov open-ended at T = 64 and 1024 for both models.
+- a cause for the 448 px solid dip (antialiasing of the gray edge vs exact-size input).
