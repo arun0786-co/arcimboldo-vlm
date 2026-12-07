@@ -2,6 +2,22 @@
 
 part-whole curves for vision encoders and vlms on objects made of objects.
 
+## verdict (pilot, 2026-12-07)
+
+- tiling lowers whole accuracy only because plain tiles cut the outline. the pre-registered strong-H3 test
+  (extra drop for part-made silhouettes when tiles are added to a global thumbnail) is -0.01 [-0.05, +0.03]
+  for qwen3-vl-2b and -0.01 [-0.04, +0.03] for qwen2.5-vl-3b: not supported.
+- weak H3 (plain tiles lower whole accuracy) replicated for qwen3: -0.23 [-0.31, -0.17] at 256 tokens;
+  qwen2.5 is at floor on arranged stimuli, so its weak test says nothing.
+- H1 holds: more, smaller parts help the whole in 2 of 3 encoders and both vlms (qwen3 +0.18
+  [+0.11, +0.27], qwen2.5 +0.10 [+0.04, +0.17], n = 256 minus n = 4).
+- token budget (H2) is mixed: qwen3 flat, qwen2.5 -0.07 [-0.14, -0.01].
+- asked an open question, both vlms mostly name the parts (food words in 0.76-0.99 of arranged answers at n <= 64).
+- post hoc: qwen3 solid accuracy dips to 0.33 at exactly 196 tokens (the unresized 448 px render); cause
+  unknown, primary test unaffected.
+
+short write-up with the contact sheet: [docs/note.md](docs/note.md). full numbers: docs/results.md.
+
 ## question
 
 an animal silhouette filled with food cutouts (an arcimboldo-style "vegetable cow"): does the model
