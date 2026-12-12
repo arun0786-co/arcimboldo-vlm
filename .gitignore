@@ -10,3 +10,5 @@ outputs/*
 *.safetensors
 .bridge/
 logs/
+docs/journal/*.pdf
+docs/models/*.pdf
