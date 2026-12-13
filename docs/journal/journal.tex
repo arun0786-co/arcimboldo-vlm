@@ -77,7 +77,7 @@ when & what \\
 2026-12-06 19:42--20:38 & job script fixes after a bad GPU node; runs start. \\
 2026-12-07 01:02 & round 2 results committed; strong H3 not supported in either model; a post hoc control explains an odd dip in Qwen3 at 196 tokens. \\
 2026-12-07 15:27 & short workshop note (\file{docs/note.md}) and a verdict at the top of the README. \\
-2026-12-12 & this journal; council round journal-r1 with Gemini and the local model. \\
+2026-12-12/13 & this journal; council round journal-r1 (Gemini answered, the local model timed out); one correction to the journal. \\
 \bottomrule
 \end{longtable}
 
@@ -117,7 +117,9 @@ when & what changed \\
 2026-12-07 01:02 & result: round 2. Strong H3 not supported ($-0.01$ in both models); vision-language H2 mixed; open answers name the parts. Post hoc control on the 196-token dip in Qwen3 (9bb7446 to 80200e4). \\
 2026-12-07 15:27 & decision: workshop note and README verdict written (8a3a1ff, 3bdf278). \\
 2026-12-12 & journal: this journal written from the repository's docs, results and history. \\
-2026-12-12 & council round journal-r1 with Gemini and the local model on the round 2 claims and the plan; see the chapter on the outside models. \\
+2026-12-12 & council round journal-r1 sent to Gemini and the local model on the round 2 claims and the plan. \\
+2026-12-13 00:10 & council round journal-r1 done: Gemini answered with 9 points (5 confirmed, 2 rejected, 2 unsure after checks); the local model timed out while other projects were queued on it. See Section~\ref{sec:council-r1}. \\
+2026-12-13 00:15 & journal fix from the council: Qwen2.5's weak H3 test is uninformative only at $T = 256$; at $T = 64$ plain tiles lower its arranged accuracy by 0.15. Note added to the round 2 chapter; the plan now lists the Qwen2.5 448 pixel coincidence as an open question. \\
 \bottomrule
 \end{longtable}
 
@@ -131,7 +133,7 @@ Both planned rounds are done and analysed. Nothing is running on the cluster (\f
 \begin{itemize}
 \item H1, smaller parts help the whole: holds in 2 of 3 encoders and in both vision-language models.
 \item H2, more tokens hurt the part-made whole: mixed. Qwen3 is flat; Qwen2.5 gives $-0.07$ $[-0.14, -0.01]$.
-\item H3 weak, tiling lowers whole accuracy: replicated for Qwen3 ($-0.23$); Qwen2.5 is at floor, so its test says nothing.
+\item H3 weak, tiling lowers whole accuracy: replicated for Qwen3 ($-0.23$); Qwen2.5 is at floor at $T = 256$, so its test there says nothing (at $T = 64$ it shows the drop, $-0.15$; see the note of 13 December in Chapter~\ref{ch:round2}).
 \item H3 strong, tiling hurts part-made wholes beyond what it does to the plain outline: not supported in either model.
 \item Kill criterion: not met (whole accuracy moves with part count, and scrambled parts stay at chance), but the tiling claim that the project was built around did not survive the outline control.
 \end{itemize}
@@ -145,6 +147,8 @@ Both planned rounds are done and analysed. Nothing is running on the cluster (\f
 \item Find the cause of the 448 px solid dip in Qwen3 (blur the solid render slightly, or render at 512).
 \item More prompts or seeds; SigLIP; replace the encoder H2 binned test with a fitted curve.
 \end{enumerate}
+
+Added 13 December from council round journal-r1, for the lead to decide (not yet in \file{.bridge/STATUS.md}): Qwen2.5 native at $T = 256$ is a 448 pixel image, the same unresized size as the Qwen3 dip; a short native budget sweep around 256 tokens on Qwen2.5 would show whether its near-chance arranged accuracy at that budget is the same artefact. A run with shuffled answer letters would show whether the ``elephant'' and ``sheep'' defaults are letter-position bias. The note's wording ``only because plain tiles cut the outline'' is stronger than the secondary contrasts allow (Section~\ref{sec:council-r1}).
 
 \section*{What is stopped or out of scope, and why}
 
@@ -509,6 +513,9 @@ What the outline-keeping views show (Qwen3, $T=256$, arranged $n = 16, 64$, chan
 
 \textbf{Weak H3}: replicated for Qwen3 ($-0.23$ $[-0.31, -0.17]$ at $T = 256$, against $-0.24$ in round 1). For Qwen2.5 the weak test is uninformative: arranged native is near chance at $T=256$, so tiles cannot lower it ($+0.02$ $[-0.01, +0.05]$), while its solid accuracy drops by 0.28 (\file{docs/note.md}).
 
+\dated{note added 2026-12-13, after council round journal-r1}
+The ``uninformative'' statement holds only at $T = 256$. At $T = 64$, Qwen2.5 native arranged accuracy at $n = 16, 64$ is 0.24 and 0.28, well above chance, and plain tiles lower it by $-0.15$ $[-0.20, -0.10]$ (solid $-0.32$ $[-0.38, -0.24]$, \file{results/vlm2_qwen25_tables.md}, H3 table). So weak H3 also shows in Qwen2.5 at the smallest budget. Gemini raised this point; the numbers were checked in the table. A related open question: Qwen2.5 native at $T = 256$ is $16 \times 28 = 448$ pixels, the unresized render, the same condition as the Qwen3 196-token dip (Section~\ref{sec:dip}); the Qwen2.5 floor at $T = 256$ may share that cause. This has not been tested.
+
 \section{VLM H2: does a bigger token budget hurt the part-made whole?}
 
 Native, $T = 1024$ minus $T = 64$, arranged $n = 16, 64$, excess over solid; predicted negative (\file{docs/results.md}):
@@ -594,6 +601,29 @@ Limits named in the note: pilot scale (200 silhouettes, one stimulus per cell, o
 \chapter{Discussions with the outside models}
 \dated{every council round, with who said what, how each point was checked and what was decided}
 %% outside models: Gemini (antigravity cli) and a small local model (qwen3.5 4B, runs on this machine)
+
+\section{Round journal-r1: the round 2 claims and the plan}
+\label{sec:council-r1}
+\dated{2026-12-12 23:43 to 2026-12-13 00:15}
+
+\textbf{What was asked.} One brief (51566 characters) with the round 2 numbers, the five claims of the write-up, the current plan, and five questions: are the claims supported; is the excess statistic right; is ``Qwen2.5 at floor'' correct; are there bugs in views, scoring, word lists or bootstrap; what next. Attached: \file{docs/plan.md}, \file{src/arcim/vlm.py}, \file{src/arcim/views.py}, \file{src/arcim/openended.py}, \file{scripts/vlm_round2_report.py} and this journal's round 2 chapter. Answers and the full check table are in \file{.bridge/council/20261212-234327-journal-r1/} (\file{gemini.md}, \file{synthesis.md}).
+
+\textbf{Who answered.} Gemini answered with 9 points. The local model did not answer: the request to it timed out after 1500 s while the same local runner was serving council requests from at least two other projects, so it most likely waited in the queue. Nothing from it is used.
+
+\textbf{Gemini's points, how each was checked, and the verdict.}
+\begin{enumerate}
+\item \emph{Qwen2.5 native at $T = 256$ is 448 pixels, the unresized render size.} Checked by running \texttt{grid\_shape(448, 448, 256, 28)} from \file{src/arcim/views.py}: $16 \times 16$ units of 28 pixels, so 448. A 448 to 448 resize in Pillow 13.0.0 returns identical pixels (checked on a random image). Qwen2.5 native arranged accuracy is 0.24 and 0.28 at $T = 64$, 0.12 and 0.15 at 256, 0.16 and 0.17 at 1024 ($n = 16, 64$). Verdict: the fact is confirmed; whether it causes the Qwen2.5 drop is unsure. Gemini also suggested it drives the H2 value of $-0.07$; that part is not right as stated, because the H2 test compares $T = 1024$ with $T = 64$ and neither is 448 pixels.
+\item \emph{``Qwen2.5 at floor'' holds only at $T = 256$.} Confirmed: at $T = 64$ plain tiles lower Qwen2.5 arranged accuracy by $-0.15$ $[-0.20, -0.10]$ (\file{results/vlm2_qwen25_tables.md}). The journal was corrected (note of 13 December in Chapter~\ref{ch:round2}).
+\item \emph{``Only because plain tiles cut the outline'' is too strong; the 0.05 bound applies only to the primary contrast.} Confirmed: for Qwen3 at $T = 256$ the secondary excess intervals reach $-0.12$ (tileov minus native, $-0.05$ $[-0.12, +0.02]$) and $-0.10$ (tile2g minus native). For the lead: soften the wording in \file{docs/note.md} and the README.
+\item \emph{The primary null could mean the model ignores the added tiles.} Rejected after a check: adding the four tiles to the thumbnail raises the part-animal choice on conflict stimuli at $n = 4, 16, 64$ from 0.67, 0.42, 0.20 to 0.81, 0.70, 0.43 (Qwen3) and from 0.54, 0.28, 0.17 to 0.63, 0.61, 0.38 (Qwen2.5), and raises Qwen3's open-ended part words on arranged $n = 16, 64$ from 0.65, 0.47 to 0.98, 0.97 (both tables). The tiles are used, and yet whole accuracy on the part-made silhouettes does not fall more than on the gray ones. This makes the null stronger.
+\item \emph{The additive excess misbehaves at floor.} Confirmed. \file{docs/results.md} already calls the positive Qwen2.5 tile2 and crop values a floor effect; the open-ended Qwen2.5 tile2 excess ($+0.25$, from an arranged whole-word rate near 0) is the same effect and is not flagged there.
+\item \emph{Word lists: generic food words count as part for every food; ``orange'' is also a color; no negation.} Confirmed in \file{src/arcim/openended.py}. How much this moves the rates is unsure; reading about 100 raw answers would settle it.
+\item \emph{``Not part identity'' in claim 3 is too strong, because conflict stimuli show part labels competing.} Rejected: the claim is about where the H1 gain comes from, and scrambled stimuli at chance support it. That part labels compete on conflict stimuli is a separate statement already in the docs.
+\item \emph{Fixed option order could explain the ``elephant'' and ``sheep'' defaults.} The order is fixed (cow is A through bird J in every prompt, \file{scripts/vlm_run.py}); whether position drives the defaults is unsure and needs a run with shuffled letters.
+\item \emph{tile2g does not use exactly $T$ tokens.} Confirmed (45, 245 and 980 tokens), already printed in the tables; 245 against 256 is too small a gap to matter for a null result.
+\end{enumerate}
+
+\textbf{What was decided.} The journal was corrected for point 2. Points 1, 3, 5 and 8 need the lead to act outside the journal (wording in the note and README, the open question on Qwen2.5 at 448 pixels, a shuffled-letter run); nothing outside \file{docs/journal/} was changed in this round. Gemini's view on the main question was to drop claim 1 in its ``only because'' form and keep strong H3 as unsupported.
 
 \part{Chapters co-written by Gemini}\label{part:cowritten}
 \IfFileExists{coauthors/gemini/chapters.tex}{\input{coauthors/gemini/chapters}}{\chapter{Gemini's chapters}In preparation.}
