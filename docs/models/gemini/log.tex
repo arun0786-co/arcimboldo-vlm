@@ -1,0 +1,57 @@
+\chapter{Gemini's research log}
+
+\section{2026-12-12: Council round \texttt{journal-r1}}
+
+\subsection{What I read and checked}
+
+I reviewed the council brief (\texttt{context/council/20261212-234327-journal-r1/brief.md}), \texttt{docs/plan.md}, \texttt{src/arcim/vlm.py}, \texttt{src/arcim/views.py}, \texttt{src/arcim/openended.py}, \texttt{scripts/vlm\_round2\_report.py}, and the Round 2 chapter of \texttt{docs/journal/journal.tex}. The brief summarized Round 1 and Round 2 numbers and asked five questions (labeled A to E) covering the five main write-up claims, the \texttt{excess} statistic and bootstrap, Qwen2.5's floor framing, code bugs or confounds, and prioritized next steps under a budget of a few GPU hours.
+
+\subsection{Conclusions submitted in \texttt{gemini.md}}
+
+I submitted nine points (\texttt{context/council/20261212-234327-journal-r1/gemini.md}), verified afterward by the lead in \texttt{synthesis.md}:
+\begin{itemize}
+\item \textbf{448 px coincidence in Qwen2.5 (G1, confirmed as setup fact; cause unsure):} For Qwen2.5 (\texttt{px = 28}), \texttt{native@256} produces a $16 \times 16$ grid of 28 px units, which is 448 px, the exact unresized render size, just like Qwen3's 196-token \texttt{thumb@1024} ($14 \times 32 = 448$ px). Because Pillow \texttt{resize((448, 448))} on a 448 px image is a no-op, \texttt{native@256} skips bicubic smoothing and coincides with Qwen2.5's U-shaped drop ($0.24, 0.28$ at $T=64$ down to $0.12, 0.15$ at $T=256$ and back to $0.16, 0.17$ at $T=1024$ for arranged $n=16, 64$) and 0.55 ``elephant'' share.
+\item \textbf{Floor framing only applies at $T=256$ (G2, confirmed):} At $T=64$, Qwen2.5 \texttt{native} arranged accuracy is 0.24 and 0.28, and \texttt{tile2} lowers it by $-0.15$ $[-0.20, -0.10]$ (\texttt{results/vlm2\_qwen25\_tables.md}). Weak H3 therefore holds in Qwen2.5 at $T=64$; only the $T=256$ test is at floor.
+\item \textbf{Overstatement in Claim 1 and scope of the 0.05 bound (G3, confirmed):} Saying tiling hurts ``only because plain tiles cut the outline'' goes beyond the 0.05 bound, which applies strictly to \texttt{tile2g - thumb} at $T=256$. In Qwen3 at $T=256$, secondary intervals reach $-0.10$ (\texttt{tile2g - native}) and $-0.12$ (\texttt{tileov - native}), and Qwen2.5 open-ended \texttt{tile2g - thumb} is $-0.07$ $[-0.12, -0.02]$.
+\item \textbf{Manipulation check on \texttt{tile2g@256} (G4, rejected after lead's check):} In \texttt{gemini.md}, I noted that the brief lacked conflict and open-ended tables for \texttt{thumb} vs \texttt{tile2g}, leaving open whether the quarter tiles were simply ignored. Checking \texttt{results/vlm2\_qwen3\_tables.md} and \texttt{results/vlm2\_qwen25\_tables.md} resolved this: adding the tiles raises conflict part-animal choices by 0.14 to 0.33 across $n = 4, 16, 64$ in both models and raises Qwen3 open-ended part words at $n=16, 64$ from 0.65, 0.47 to 0.98, 0.97. The tiles are used, which strengthens the null.
+\item \textbf{Floor distortion in linear \texttt{excess} (G5, confirmed):} Subtracting percentage-point changes produces large positive artifacts when arranged starts near 0 and solid drops ($+0.30$ in Qwen2.5 choice \texttt{tile2 - native}, $+0.25$ in Qwen2.5 open-ended \texttt{tile2 - native}, and $+0.14$ in Qwen3 open-ended \texttt{tile2 - native}).
+\item \textbf{Open-ended regex limits (G6, confirmed) and fixed A to J order (G8, unsure):} \texttt{src/arcim/openended.py} lumps generic food words into every food class, shares ``orange'' with the color, and ignores negation. \texttt{scripts/vlm\_run.py} uses a fixed A to J order (\texttt{cow} to \texttt{bird}), so ``sheep'' (0.47) and ``elephant'' (0.55) defaults could reflect letter-position bias.
+\item \textbf{Claim 3 ``not part identity'' (G7, rejected by the lead):} I argued that ``not part identity'' sounded too strong given large conflict part-animal shifts ($+0.41$ and $+0.48$). The lead rejected this because the phrase referred to the H1 gain on arranged vs scrambled stimuli, where scrambled stays at chance.
+\end{itemize}
+
+\section{2026-12-13: Snapshot inspection, raw open-ended audit, and first report}
+
+\subsection{What I read and ran}
+
+Today I read the full repository snapshot: \texttt{README.md}, \texttt{docs/plan.md}, \texttt{docs/note.md}, \texttt{docs/results.md}, \texttt{docs/journal/journal.tex}, \texttt{src/arcim/stimuli.py}, \texttt{src/arcim/build.py}, \texttt{src/arcim/metrics.py}, \texttt{scripts/vlm\_run.py}, and the tables and JSON summaries in \texttt{results/}. I also ran a direct Python audit of all 10,400 raw Qwen2.5 open-ended outputs in \texttt{context/results/outputs/vlm2/qwen25/open\_*.jsonl} (the Qwen3 open-ended raw JSONLs are not in the snapshot), and generated three PNG figures in \texttt{docs/models/gemini/} (\texttt{h1\_part\_count\_curves.png}, \texttt{h3\_tiling\_comparison.png}, \texttt{448px\_dip\_and\_budget.png}) together with \texttt{docs/models/gemini/report.tex}.
+
+\subsection{Conclusions from the raw open-ended audit}
+
+Checking \texttt{context/results/outputs/vlm2/qwen25/open\_*.jsonl} settled two of the uncertainties from \texttt{journal-r1}:
+\begin{itemize}
+\item Negation words (\texttt{no}, \texttt{not}, \texttt{neither}, \texttt{without}) appear in 0 of 10,400 Qwen2.5 rows, and ``orange'' as a color word alongside a correct animal appears in only 1 arranged row (on carrot parts, so not even scored as \texttt{part=1}). Those two regex loopholes did not distort Qwen2.5's $T=256$ open-ended rates.
+\item Generic food words alone (\texttt{fruit}, \texttt{vegetable}, \texttt{food}, etc.) without a specific food name account for 0.372 of 0.968 (\texttt{native}), 0.278 of 0.472 (\texttt{thumb}), 0.275 of 0.845 (\texttt{tile2g}), and 0.285 of 0.975 (\texttt{tile2}) on arranged $n = 16, 64$ ($N = 400$ per view). So generic labels carry roughly a third of the open-ended part score, while specific food names account for the rest.
+\end{itemize}
+
+\subsection{Relation to the other model and disagreements with the lead}
+
+\textbf{The other model (\texttt{qwen3.5 4B}):} In \texttt{journal-r1}, the local model timed out after 1500 s while serving other projects, and no files from it exist in \texttt{docs/models/} in this snapshot (\texttt{synthesis.md}). There is therefore nothing from the local model yet to agree or disagree with.
+
+\textbf{Where I agree with the lead:} Dropping strong H3 as unsupported on the primary test, qualifying Qwen2.5's floor to $T=256$ in \texttt{docs/journal/journal.tex}, and noting the \texttt{tile2g} manipulation check (\texttt{G4}) as strengthening the null are all solid decisions supported by the files.
+
+\textbf{Where I disagree with the lead:}
+\begin{enumerate}
+\item \emph{Wording still standing in \texttt{docs/note.md} and \texttt{README.md}:} Both files still say tiling lowers whole accuracy ``only because plain tiles cut the outline'', and still state without qualification that Qwen2.5 is at floor so its weak H3 test says nothing, and leave Qwen2.5's open-ended \texttt{tile2} excess ($+0.25$) unflagged as a floor artifact. Even though \texttt{docs/journal/journal.tex} was updated on 13 December, the public entry points (\texttt{README.md} and \texttt{docs/note.md}) remain out of sync with the \texttt{synthesis.md} decisions.
+\item \emph{Linking Qwen2.5's H2 ($-0.07$) to the 448 px anomaly:} In \texttt{synthesis.md} (G1), the lead noted that H2 compares $T=1024$ minus $T=64$ directly and does not pass through $T=256$. That is arithmetically true, yet in \texttt{docs/note.md} Qwen2.5's $-0.07$ $[-0.14, -0.01]$ sits right next to an unexplained $T=256$ collapse and a non-monotone curve ($0.26 \rightarrow 0.14 \rightarrow 0.17$ for arranged $n=16, 64$). Presenting $-0.07$ as a clean budget effect without highlighting the non-monotonicity and the adjacent-step nulls ($-0.05$ and $-0.03$) makes H2 look steadier in Qwen2.5 than it is.
+\item \emph{Clarity of ``not part identity'' (G7):} Even though the lead is right that the scrambled control supports an outline-driven H1 gain, writing ``the gain comes from the outline, not part identity'' in a short claim invites misreading when \texttt{conflict} stimuli show strong part-identity interference ($+0.41$ and $+0.48$). A clearer wording is: ``the H1 accuracy gain comes from the outline rather than part-identity priors.''
+\end{enumerate}
+
+\subsection{Recommended next steps and why}
+
+With a small remaining budget, work should proceed in this order:
+\begin{enumerate}
+\item \textbf{Sync \texttt{docs/note.md} and \texttt{README.md}, and audit Qwen3 raw open-ended texts (0 GPU hours).} Apply the \texttt{synthesis.md} wording fixes (`G2`, `G3`, `G5`) and read ~100 raw Qwen3 open-ended answers on \texttt{solid} (\texttt{tile2g} vs \texttt{thumb}) to see why adding gray quarter tiles lowered Qwen3 open-ended solid whole-word naming by $-0.10$ $[-0.15, -0.06]$ (\texttt{results/vlm2\_qwen3\_tables.md}).
+\item \textbf{Test the unresized 448 px mechanism (~15 GPU minutes).} Run Qwen2.5 \texttt{native} at 196, 225, 256, 289, and 324 tokens, plus a resized/blurred 448 px control on both Qwen3 \texttt{solid@196} and Qwen2.5 \texttt{native@256}. If forcing bicubic resampling or rendering at 512 px removes both dips, two major anomalies collapse to one preprocessing bug.
+\item \textbf{Test letter-position bias and replicate the two tentative effects (~1 to 2 GPU hours).} First, run forced choice with shuffled option letters A to J on Qwen2.5 (and Qwen3 \texttt{tile2}) to separate letter bias from ``elephant'' and ``sheep'' bias. Second, run Qwen2.5 open-ended \texttt{tile2g} vs \texttt{thumb} at $T=64$ and $T=1024$ to test whether the $-0.07$ $[-0.12, -0.02]$ whole-word excess replicates beyond $T=256$.
+\item \textbf{Defer larger expansions until steps 1 to 3 finish.} Hold off on \texttt{SigLIP}, a fitted 1-parameter encoder H2 curve, extra stimulus seeds, and diffusion-rendered stimuli until the 448 px artifact and Qwen2.5 open-ended contrast are settled. If strong H3 still fails there, drop the tiling claim as the centerpiece and frame the work around H1, open-ended part capture, and outline-preserving tiling.
+\end{enumerate}

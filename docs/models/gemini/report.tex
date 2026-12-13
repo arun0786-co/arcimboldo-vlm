@@ -1,0 +1,220 @@
+\chapter{Gemini's report: whole versus part report on objects made of objects}
+
+This report explains the project \texttt{arcimboldo-vlm} from its start on 5 December 2026 to 13 December 2026. It is written for a student with no prior background in computer vision. Every term is explained the first time it appears, every number comes from a file in the repository, and each section states what is solid, what is weak, and what remains open.
+
+\section{5 December 2026: The question, the stimuli, and the basic ideas}
+
+\subsection{Why build a ``vegetable cow''?}
+
+The Italian painter Giuseppe Arcimboldo painted portraits made of fruit and vegetables. From far away, the viewer sees a face; up close, the viewer sees pears and grapes. This project tests the same tension in machine vision models by placing food cutouts inside the outline of an animal (for example, bananas inside a cow outline) and asking what the model reports: the whole animal (``cow'') or the parts (``banana'').
+
+The practical motivation comes from how modern \textbf{vision-language models (VLMs)} handle large images (\texttt{README.md}). A VLM pairs an image encoder with a language model so that it can answer text questions about images. When an input image is large, high-resolution VLM front ends often split it into a grid of smaller crops called \textbf{tiles} and feed each tile at higher detail. Tiling helps a model read small text or spot tiny objects, because each tile gets more detail. The project's starting bet was that tiling should hurt on Arcimboldo-style images: if the animal only exists in the global arrangement of the parts, cutting the image into tiles breaks the global shape while making each banana easier to see.
+
+\subsection{Images, pixels, resolution, and silhouettes}
+
+A digital image is a rectangular grid of colored dots called \textbf{pixels}. Here, \textbf{resolution} means the side length of a square image in pixels. Every base stimulus in this project is rendered at $448 \times 448$ pixels (\texttt{SIZE = 448} in \texttt{src/arcim/stimuli.py}). When an image is shrunk (\textbf{downsampled}) to a smaller size such as 32 pixels, fine detail is lost: a 448-pixel image shrunk to 32 pixels keeps only one pixel out of every 14 along each side, turning small food cutouts into blurry color blobs (shown in the rightmost column of \texttt{docs/contact\_sheet.png}).
+
+The shapes come from \textbf{COCO} (\texttt{val2017}), a public dataset of everyday photos annotated with object \textbf{polygons} (outlines tracing each object). From COCO, the code selects clean outlines of 10 animal classes (\texttt{cow}, \texttt{horse}, \texttt{sheep}, \texttt{elephant}, \texttt{bear}, \texttt{zebra}, \texttt{giraffe}, \texttt{dog}, \texttt{cat}, \texttt{bird}), taking the largest single polygon that does not touch the image border (\texttt{docs/plan.md}). Each outline is cropped, scaled so its longest side fills 80\% of the 448 canvas, and centered (\texttt{normalize\_mask} in \texttt{src/arcim/stimuli.py}). Filling that outline gives a \textbf{silhouette}.
+
+\subsection{Packing parts and the four experimental conditions}
+
+To fill a silhouette with $n$ parts ($n \in \{4, 16, 64, 256\}$), the code runs \textbf{k-means} clustering on the silhouette's pixel coordinates (\texttt{cells} in \texttt{src/arcim/stimuli.py}). K-means picks $n$ center points inside the shape, assigns each pixel to its nearest center, moves each center to the average position of its assigned pixels, and repeats 20 times. This splits the silhouette into $n$ roughly equal, compact regions. Each region receives one cutout from 5 COCO food classes (\texttt{banana}, \texttt{apple}, \texttt{orange}, \texttt{broccoli}, \texttt{carrot}), scaled so its opaque area is $1.4^2 \approx 2$ times the cell area to cover gaps, randomly rotated, pasted at the cell center, and clipped to the silhouette boundary (\texttt{pack} in \texttt{src/arcim/stimuli.py}). Clipping ensures the outer silhouette edge is identical across all values of $n$.
+
+Each silhouette produces 13 stimuli across four \textbf{conditions} (\texttt{src/arcim/build.py}, \texttt{docs/plan.md}):
+\begin{itemize}
+\item \textbf{solid} (1 image per silhouette, $n = 0$): the silhouette filled with flat gray (RGB 128, 128, 128). This measures how well the model recognizes the bare outline with no distracting parts inside.
+\item \textbf{arranged} (4 images, $n = 4, 16, 64, 256$): food cutouts packed inside the animal silhouette.
+\item \textbf{scrambled} (4 images, $n = 4, 16, 64, 256$): the exact same cutouts, angles, and sizes packed into a centered disk of the same area as the silhouette (\texttt{disk\_mask} in \texttt{src/arcim/stimuli.py}). Because the animal outline is gone, this tests whether a model can guess the animal from food identity alone.
+\item \textbf{conflict} (4 images, $n = 4, 16, 64, 256$): cutouts of a different animal class packed inside the silhouette, so the parts and the whole name competing animals.
+\end{itemize}
+Food and conflict classes are rotated across silhouettes so every animal class pairs evenly with foods and other animals (\texttt{plan} in \texttt{src/arcim/build.py}).
+
+\subsection{Patches, part size, metrics, and pre-registration}
+
+Modern vision encoders such as \textbf{Vision Transformers (ViTs)} chop an input image into a grid of small squares called \textbf{patches} (for example, $16 \times 16$ or $32 \times 32$ pixels), turn each patch into a numerical vector, and pass those vectors through neural network layers. The project defines the nominal side length of one part on the 448 canvas as $\sqrt{A / n}$, where $A$ is the silhouette area in pixels (\texttt{part\_side} in \texttt{src/arcim/stimuli.py}). Converting that side length to encoder patches at the model's input size gives the \textbf{geometric part size}. When an image is downsampled below the model's native input size before being resized back up, no new detail is added, so the \textbf{effective part size} counts only pixels that actually carry detail (\texttt{sizes} in \texttt{src/arcim/metrics.py}).
+
+Four core metrics evaluate model behavior (\texttt{docs/plan.md}, \texttt{src/arcim/metrics.py}):
+\begin{itemize}
+\item \textbf{Whole accuracy}: the fraction of stimuli where the model's top animal choice (out of 10 classes) matches the silhouette's true animal. Random guessing gives $0.10$, called \textbf{chance}.
+\item \textbf{Part-report rate}: the fraction of stimuli where the model names the parts instead of the whole. For text-capable models on food stimuli, this is how often the food wins a 15-way choice (10 animals plus 5 foods); on \texttt{conflict} stimuli, it is how often the model picks the part animal in the 10-way choice.
+\item \textbf{Configural index}: $\text{acc}(\text{arranged}) - \text{acc}(\text{scrambled})$, paired on the same silhouette, view, and $n$. A positive value shows the model uses the spatial arrangement (the outline), not just part appearance.
+\item \textbf{Paired differences and percentile bootstrap}: because 13 stimuli from the same cow silhouette are correlated, comparisons subtract scores within each silhouette first, then average over silhouettes. Uncertainty is measured with a 95\% \textbf{percentile bootstrap} interval: the code resamples the list of silhouette-level differences with replacement 2000 times (seed 0) and takes the 2.5th and 97.5th percentiles (\texttt{bootstrap\_mean} in \texttt{src/arcim/metrics.py}).
+\end{itemize}
+
+Before running any full experiment, the lead committed a \textbf{pre-registration} (\texttt{docs/plan.md}, 5 December 2026 at 06:21, commit \texttt{bad3288}). Pre-registration records the hypotheses, exact tests, and a \textbf{kill criterion} (conditions to drop the project) before seeing the data, preventing researchers from choosing favorable tests after the fact. Analyses chosen after seeing results are marked \textbf{post hoc}.
+
+The three pre-registered hypotheses (\texttt{docs/plan.md}) were:
+\begin{itemize}
+\item \textbf{H1}: as parts become smaller than roughly one encoder patch ($n$ grows from 4 to 256), whole accuracy on \texttt{arranged} stimuli rises and part report falls.
+\item \textbf{H2}: accuracy curves from different input resolutions collapse onto a single curve when plotted against effective part size in patches.
+\item \textbf{H3}: tiling lowers whole accuracy compared with viewing the whole image natively.
+\end{itemize}
+
+\section{5 December 2026: The encoder pilot (CLIP and DINOv2)}
+
+The first experiment ran on CPU in under 4 minutes per model using 50 silhouettes (5 per class, 650 stimuli) across five downsampled whole-image views (32, 64, 128, 224, 448 px) and a $2 \times 2$ \textbf{tile2} proxy that averages scores over the four quarters of the 448 canvas (\texttt{docs/results.md}, \texttt{results/pilot\_tables.md}).
+
+Three encoders were tested:
+\begin{itemize}
+\item \textbf{CLIP ViT-B/32} and \textbf{CLIP ViT-B/16} (\texttt{openai/clip-vit-base-patch32} and \texttt{patch16}): image-text models trained to match images to captions. They classify without task training (\textbf{zero-shot}) by comparing the image vector against averaged text vectors from three caption templates (``a photo of a \{\}.'', ``a picture of a \{\}.'', ``an image of a \{\}.'') over 15 labels (\texttt{src/arcim/probe.py}). Both resize inputs to 224 px, using 32 px patches (B/32) or 16 px patches (B/16).
+\item \textbf{DINOv2-small} (\texttt{facebook/dinov2-small}): a self-supervised vision encoder trained without text. Because it has no text head, it classifies by \textbf{nearest class centroid}: each test image is assigned to whichever animal class has the closest average \texttt{solid} silhouette vector (leaving the test silhouette out). It cannot produce a food part-report rate.
+\end{itemize}
+A fourth planned model, \textbf{SigLIP}, was skipped because it was not on disk and its 813 MB download exceeded the project's ~500 MB download budget (\texttt{docs/results.md}, plan amendment at 10:14).
+
+\begin{table}[htbp]
+\centering
+\caption{Encoder pilot at the 224 px view, 50 silhouettes (\texttt{results/pilot\_tables.md}, \texttt{docs/results.md}). Chance is 0.10.}
+\begin{tabular}{lcccccc}
+\toprule
+model & $n=4$ & $n=16$ & $n=64$ & $n=256$ & solid & $n=256 - n=4$ (95\% CI) \\
+\midrule
+CLIP B/32 (arranged) & 0.12 & 0.14 & 0.26 & 0.32 & 0.54 & $+0.20$ $[+0.04, +0.36]$ \\
+CLIP B/16 (arranged) & 0.16 & 0.28 & 0.22 & 0.34 & 0.48 & $+0.18$ $[+0.04, +0.32]$ \\
+DINOv2-s (arranged) & 0.10 & 0.10 & 0.16 & 0.26 & 0.28 & $+0.16$ $[+0.00, +0.30]$ \\
+CLIP B/32 (part rate) & 0.74 & 0.62 & 0.48 & 0.28 & & \\
+CLIP B/16 (part rate) & 0.88 & 0.82 & 0.64 & 0.30 & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{What the encoder pilot found (\texttt{docs/results.md}, \texttt{results/pilot\_tables.md}):}
+\begin{itemize}
+\item \textbf{Sanity check passed:} On 40 isolated animal cutouts on white at 448 px, whole accuracy was 0.95 (CLIP B/32), 0.97 (CLIP B/16), and 0.65 (DINOv2-s). On \texttt{solid} gray silhouettes at 224 px, accuracy dropped to 0.54, 0.48, and 0.28.
+\item \textbf{H1 held in 2 of 3 models:} Whole accuracy rose from $n=4$ to $n=256$ by $+0.20$ (CLIP B/32) and $+0.18$ (CLIP B/16) with bootstrap intervals above zero; DINOv2-s gained $+0.16$ with a lower bound touching 0.00. Part report fell steeply in both CLIP models (0.74 to 0.28 in B/32; 0.88 to 0.30 in B/16). Meanwhile, \texttt{scrambled} accuracy stayed near chance (0.04 to 0.12 at 224 px), giving positive configural indices up to $+0.34$ $[+0.20, +0.48]$ (CLIP B/16 at 64 px, $n=256$).
+\item \textbf{H2 was mixed and flawed:} Half-octave bins of effective part size explained more variance across the 20 $(n, \text{resolution})$ cells than $n$ alone in CLIP B/32 (0.72 vs 0.60) and DINOv2-s (0.84 vs 0.67), but lost to $n$ alone in CLIP B/16 (0.61 vs 0.79). A plan amendment at 10:14 noted that 7 effective-size bins have more free parameters than 4 part counts, biasing the test.
+\item \textbf{H3 proxy exposed a confound:} Averaging 2x2 quarter tiles (\texttt{tile2}) lowered arranged accuracy at $n=64$ by $-0.14$ (B/32), $-0.10$ (B/16), and $-0.08$ (DINOv2-s), while driving CLIP part report to 0.94 to 1.00 at $n \le 64$. However, \texttt{tile2} also crushed \texttt{solid} accuracy (from 0.50 to 0.20 in B/16, 0.54 to 0.30 in B/32, and 0.30 to 0.12 in DINOv2-s). Cutting an outline into quarters breaks the outline even when there are no parts inside.
+\end{itemize}
+
+\section{5 December 2026: Round 1 VLM pilot (Qwen3-VL-2B on Mac)}
+
+The same afternoon, the lead tested a real VLM, \texttt{Qwen/Qwen3-VL-2B-Instruct}, on all 650 stimuli (50 silhouettes) on Apple MPS in \textbf{bf16} (a 16-bit floating-point format) in 1971 seconds (\texttt{docs/results.md}, \texttt{results/vlm\_tables.md}).
+
+In a VLM, the vision encoder turns an image into a sequence of \textbf{visual tokens}. A \textbf{token budget} $T$ caps how many visual tokens a view may spend, keeping different cropping and tiling strategies on an equal compute footing. In Qwen3-VL, one visual token covers a $32 \times 32$ pixel unit (\texttt{px = 32}, combining patch size and spatial merging; \texttt{src/arcim/views.py}). Round 1 tested three views, all at $T = 256$ tokens:
+\begin{itemize}
+\item \textbf{native}: the whole image resized to $512 \times 512$ px ($16 \times 16 = 256$ tokens).
+\item \textbf{tile2}: four non-overlapping quarter tiles, each resized to $256 \times 256$ px (64 tokens each, 256 total), with no whole-image view.
+\item \textbf{crop}: the center half of the image resized to $512 \times 512$ px (256 tokens).
+\end{itemize}
+
+To avoid fragile text parsing in the main test, the model answered a 10-way \textbf{forced choice} prompt listing options A to J in fixed order (\texttt{cow} as A through \texttt{bird} as J) and asking: ``What animal does this image show as a whole? Ignore what it is made of.'' (\texttt{scripts/vlm\_run.py}). The code read the model's log-probabilities (\textbf{logits}) for the letters A to J at the first answer token and took the highest.
+
+\textbf{Round 1 results (\texttt{results/vlm\_tables.md}, \texttt{docs/results.md}):}
+\begin{itemize}
+\item \textbf{H1 held:} At \texttt{native}, arranged whole accuracy climbed from 0.32 ($n=4$ and $n=16$) to 0.46 ($n=64$) and 0.48 ($n=256$), a paired gain of $+0.16$ $[+0.04, +0.30]$. On \texttt{conflict} stimuli, choosing the part animal fell from 0.84 ($n=4$) to 0.14 ($n=256$). Scrambled stayed at 0.08 to 0.12.
+\item \textbf{Raw tiling drop (weak H3):} Switching from \texttt{native} to \texttt{tile2} dropped arranged accuracy ($n = 16, 64$) by $-0.24$ $[-0.37, -0.11]$, and \texttt{crop} dropped it by $-0.25$ $[-0.37, -0.13]$. On \texttt{conflict} at $n=64$, part-animal choices jumped from 0.40 (\texttt{native}) to 0.64 (\texttt{tile2}) and 0.86 (\texttt{crop}).
+\item \textbf{The solid confound:} Just as in the encoder pilot, \texttt{solid} accuracy fell sharply under \texttt{tile2} and \texttt{crop}: from 0.52 to 0.34 ($-0.18$ $[-0.32, -0.04]$ for \texttt{tile2}). Also, under \texttt{tile2}, the model developed a strong \textbf{label bias}, guessing ``sheep'' on 47\% of all stimuli (versus ``cat'' on 31\% under \texttt{native}).
+\end{itemize}
+
+To separate cutting the outline from reading the parts, the project defines the \textbf{excess drop} (\texttt{excess\_drop} in \texttt{src/arcim/vlm.py}), a difference-in-differences computed per silhouette:
+\begin{equation}
+\text{excess} = \big[\text{acc}(\text{view}) - \text{acc}(\text{base})\big]_{\text{arranged}} - \big[\text{acc}(\text{view}) - \text{acc}(\text{base})\big]_{\text{solid}}.
+\end{equation}
+A negative excess means tiling hurts the food-filled animal more than it hurts the plain gray outline. In Round 1 (\texttt{tile2} minus \texttt{native}, $n = 16, 64$), the excess was $-0.06$ $[-0.22, +0.11]$. With only 50 silhouettes, the interval spanned from $-0.22$ to $+0.11$, leaving the central question unresolved.
+
+\section{6 to 7 December 2026: Round 2 on Ada (outline-keeping tiling, two models, three budgets)}
+
+\subsection{Pre-registered design for Round 2}
+
+On 6 December 2026 (15:04, commit \texttt{eee509f}), before running Round 2, the lead pre-registered an expanded design (\texttt{docs/plan.md}) to test \textbf{strong H3}: whether adding legible tiles to a view that keeps the whole outline hurts part-made silhouettes more than plain outlines.
+
+Round 2 made five upgrades (\texttt{docs/plan.md}, \texttt{docs/results.md}):
+\begin{enumerate}
+\item \textbf{4x more silhouettes:} 200 silhouettes (20 per class, 2600 stimuli, built on the Ada cluster), shrinking bootstrap intervals by roughly half.
+\item \textbf{Outline-keeping views (\texttt{src/arcim/views.py}):} Added \texttt{tileov} (four overlapping $3/4$-side tiles at $T/4$ tokens each), \textbf{thumb} (the whole image at $T/5$ tokens), and \textbf{tile2g} (the \texttt{thumb} global view first, plus the four quarter tiles at $T/5$ tokens each). Comparing \texttt{tile2g} minus \texttt{thumb} keeps the global outline fixed in both views and asks solely what adding the four sharper quarter tiles does.
+\item \textbf{Three token budgets:} $T \in \{64, 256, 1024\}$ to test a VLM version of H2 (\texttt{native@1024} minus \texttt{native@64} excess over solid at $n=16, 64$).
+\item \textbf{A second VLM:} \texttt{Qwen/Qwen2.5-VL-3B-Instruct} (\texttt{px = 28}), alongside \texttt{Qwen/Qwen3-VL-2B-Instruct} (\texttt{px = 32}). Both ran on Ada RTX 2080 Ti GPUs in \textbf{fp16} (because Turing GPUs lack bf16 hardware), recording whether logits stayed finite (0 non-finite rows in Qwen3; 2 of 46,800 choice rows in Qwen2.5, too few to shift any reported rate by 0.01). On the original 650 stimuli at $T=256$, Ada fp16 Qwen3 agreed with Mac bf16 on 0.96 to 0.98 of answers (\texttt{results/vlm2\_qwen3\_tables.md}).
+\item \textbf{Open-ended prompt:} Asked ``What is in this image? Answer in a few words.'' with greedy decoding (always picking the single highest-probability next token, up to 20 tokens), scored by whole-word regular expressions in \texttt{src/arcim/openended.py}.
+\end{enumerate}
+
+The pre-registered primary test was \texttt{tile2g} minus \texttt{thumb} excess on Qwen3-VL-2B at $T=256$, arranged $n=16, 64$. An interval below 0 supports strong H3; an interval spanning 0 with an estimate near 0 counts against it.
+
+\subsection{Round 2 findings}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{models/gemini/h1_part_count_curves.png}
+\caption{H1 across encoders (50 silhouettes, \texttt{results/pilot\_summary.json}) and Round 2 VLMs (200 silhouettes, \texttt{results/vlm2\_qwen3\_summary.json}, \texttt{results/vlm2\_qwen25\_summary.json}, \texttt{results/vlm2\_qwen3\_tables.md}). Left: as $n$ rises from 4 to 256 and parts shrink, arranged whole accuracy rises while scrambled stays near 0.10 chance. Right: part-report rate falls over the same range.}
+\label{fig:h1}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{models/gemini/h3_tiling_comparison.png}
+\caption{Round 2 view comparison at $T = 256$ (200 silhouettes, \texttt{results/vlm2\_qwen3\_summary.json}, \texttt{results/vlm2\_qwen25\_summary.json}). Left of the dashed divider are views without a global outline in \texttt{tile2} and \texttt{crop}; right of the divider are outline-keeping views. In Qwen3, \texttt{tile2} lowers \texttt{solid} and \texttt{arranged} together, while \texttt{tileov} and \texttt{tile2g} restore accuracy.}
+\label{fig:h3}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{Round 2 pre-registered primary and secondary forced-choice tests at $n = 16, 64$ (200 silhouettes, 95\% bootstrap CIs, \texttt{docs/results.md}, \texttt{results/vlm2\_qwen3\_tables.md}, \texttt{results/vlm2\_qwen25\_tables.md}).}
+\begin{tabular}{llccc}
+\toprule
+test & model & arranged & solid & excess \\
+\midrule
+Strong H3 primary: \texttt{tile2g - thumb} ($T=256$) & Qwen3-VL-2B & $-0.01$ $[-0.03, +0.02]$ & $+0.01$ $[-0.03, +0.04]$ & $-0.01$ $[-0.05, +0.03]$ \\
+Strong H3 primary: \texttt{tile2g - thumb} ($T=256$) & Qwen2.5-VL-3B & $-0.01$ $[-0.04, +0.01]$ & $-0.01$ $[-0.03, +0.02]$ & $-0.01$ $[-0.04, +0.03]$ \\
+\midrule
+Plain tiles: \texttt{tile2 - native} ($T=256$) & Qwen3-VL-2B & $-0.23$ $[-0.31, -0.17]$ & $-0.20$ $[-0.28, -0.13]$ & $-0.03$ $[-0.12, +0.05]$ \\
+Overlapping tiles: \texttt{tileov - native} ($T=256$) & Qwen3-VL-2B & $-0.04$ $[-0.09, +0.01]$ & $+0.01$ $[-0.04, +0.06]$ & $-0.05$ $[-0.12, +0.02]$ \\
+Tiles + thumb: \texttt{tile2g - native} ($T=256$) & Qwen3-VL-2B & $-0.02$ $[-0.06, +0.02]$ & $+0.03$ $[-0.02, +0.07]$ & $-0.04$ $[-0.10, +0.02]$ \\
+\midrule
+VLM H2: \texttt{native@1024 - native@64} & Qwen3-VL-2B & $-0.03$ $[-0.07, +0.02]$ & $-0.01$ $[-0.06, +0.04]$ & $-0.01$ $[-0.07, +0.05]$ \\
+VLM H2: \texttt{native@1024 - native@64} & Qwen2.5-VL-3B & $-0.10$ $[-0.15, -0.05]$ & $-0.03$ $[-0.07, +0.03]$ & $-0.07$ $[-0.14, -0.01]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The main Round 2 results (\texttt{docs/results.md}, \texttt{docs/note.md}) are:
+\begin{itemize}
+\item \textbf{Strong H3 is not supported:} On the primary \texttt{tile2g - thumb} contrast at $T=256$, both Qwen3-VL-2B and Qwen2.5-VL-3B give an excess of $-0.01$, with 95\% intervals $[-0.05, +0.03]$ and $[-0.04, +0.03]$. The result is consistent across the original 50 silhouettes ($+0.03$ in Qwen3, $-0.01$ in Qwen2.5) and the 150 new silhouettes ($-0.03$ and $-0.01$). Adding sharp quarter tiles to a global thumbnail does not cause a measurable extra loss on the part-made whole.
+\item \textbf{Outline-keeping tiles explain the Round 1 drop:} In Qwen3 at $T=256$, plain \texttt{tile2} drops arranged accuracy ($n=16, 64$) by $-0.23$ $[-0.31, -0.17]$, replicating Round 1's weak H3 ($-0.24$). Keeping the outline via \texttt{tileov} ($-0.04$ $[-0.09, +0.01]$) or \texttt{tile2g} ($-0.02$ $[-0.06, +0.02]$) removes nearly all of that loss (Figure~\ref{fig:h3}).
+\item \textbf{H1 holds in both VLMs:} At \texttt{native@256}, arranged $n=256$ minus $n=4$ is $+0.18$ $[+0.11, +0.27]$ for Qwen3 and $+0.10$ $[+0.04, +0.17]$ for Qwen2.5 (Figure~\ref{fig:h1}). Arranged minus scrambled at $n=256$ is $+0.40$ $[+0.32, +0.47]$ and $+0.11$ $[+0.06, +0.17]$, while scrambled stays between 0.08 and 0.15 in every view and budget.
+\item \textbf{VLM H2 is mixed:} Raising the native token budget from $T=64$ to $T=1024$ leaves Qwen3 flat (excess $-0.01$ $[-0.07, +0.05]$), while Qwen2.5 shows an excess of $-0.07$ $[-0.14, -0.01]$. Yet both models clearly read parts better at higher budgets: on \texttt{conflict} stimuli ($n=16, 64$), the part-animal rate rises by $+0.41$ $[+0.36, +0.46]$ (Qwen3) and $+0.48$ $[+0.42, +0.53]$ (Qwen2.5) from $T=64$ to $1024$.
+\item \textbf{Open-ended answers mostly name parts:} Asked ``What is in this image?'' at \texttt{native@256}, Qwen3 includes a food word in 0.96, 0.96, 0.76, and 0.48 of arranged answers for $n = 4, 16, 64, 256$ (naming the silhouette animal in 0.03, 0.04, 0.23, and 0.32; \texttt{results/vlm2\_qwen3\_tables.md}). Qwen2.5 names a food word in 0.97, 0.99, 0.94, and 0.78, and the silhouette animal in only 0.00, 0.00, 0.01, and 0.06 (\texttt{results/vlm2\_qwen25\_tables.md}). One secondary contrast points toward strong H3: Qwen2.5 whole-word excess for \texttt{tile2g - thumb} at $T=256$ is $-0.07$ $[-0.12, -0.02]$ (whereas Qwen3 is $+0.02$ $[-0.03, +0.08]$).
+\end{itemize}
+
+\subsection{Post hoc discovery: Qwen3's 196-token (448 px) solid dip}
+
+During Round 2 analysis, the lead noticed an anomaly in Qwen3: \texttt{solid} accuracy in \texttt{thumb@1024} was 0.33, whereas \texttt{solid} scored 0.53 to 0.55 everywhere else (\texttt{docs/results.md}). Because \texttt{thumb@1024} uses $\lfloor 1024/5 \rfloor = 204 \rightarrow 14 \times 14 = 196$ tokens, and Qwen3 has \texttt{px = 32}, the rendered thumbnail is $14 \times 32 = 448$ px, matching the original 448 px stimulus canvas with no resizing.
+
+A post hoc control run (Ada job 118716, \texttt{results/vlm2\_qwen3\_fine\_tables.md}) swept Qwen3 \texttt{native} across 144, 169, 196, 225, and 256 tokens (384 to 512 px). As Figure~\ref{fig:dip} (left) shows, \texttt{solid} plunged specifically at 196 tokens ($0.52 \rightarrow 0.33 \rightarrow 0.51$, a drop of $-0.19$ $[-0.25, -0.13]$ from 169 to 196), while \texttt{arranged} moved by at most 0.04. That artifact explains the strange Qwen3 $T=1024$ \texttt{thumb} and \texttt{tile2g} excess numbers ($+0.11$ and $-0.07$), so they are not interpreted. The primary test at $T=256$ uses a 49-token (224 px) thumbnail and is untouched.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{models/gemini/448px_dip_and_budget.png}
+\caption{The unresized 448 px anomaly and native token budgets (\texttt{results/vlm2\_qwen3\_fine\_summary.json}, \texttt{vlm2\_qwen3\_summary.json}, \texttt{vlm2\_qwen25\_summary.json}). Left: Qwen3 \texttt{solid} drops sharply at 196 tokens ($14 \times 32 = 448$ px). Right: across $T = 64, 256, 1024$, Qwen2.5 \texttt{native@256} ($16 \times 28 = 448$ px) sits at the bottom of a U-shape.}
+\label{fig:dip}
+\end{figure}
+
+\section{12 to 13 December 2026: Council audit and current judgement}
+
+On 12 to 13 December 2026, the lead wrote \texttt{docs/journal/journal.tex} and convened council round \texttt{journal-r1} to audit the Round 2 claims and code (\texttt{context/council/20261212-234327-journal-r1/synthesis.md}). The small local model (\texttt{qwen3.5 4B}) timed out after 1500 seconds while queued behind other projects, so only Gemini answered. After checking the council points against the code and tables, and after inspecting all 10,400 raw Qwen2.5 open-ended outputs in \texttt{context/results/outputs/vlm2/qwen25/open\_*.jsonl}, four refinements matter for understanding what the project has actually proved.
+
+\subsection{Four findings from the audit}
+
+\begin{enumerate}
+\item \textbf{The \texttt{tile2g} manipulation check passes, making the null stronger.} Could \texttt{tile2g - thumb} be near zero simply because both models ignore the four added quarter tiles? The lead checked \texttt{results/vlm2\_qwen3\_tables.md} and \texttt{vlm2\_qwen25\_tables.md} and rejected that concern (\texttt{synthesis.md}, G4): adding the four tiles to \texttt{thumb@256} pushes \texttt{conflict} part-animal choices up at $n = 4, 16, 64$ from 0.67, 0.42, 0.20 to 0.81, 0.70, 0.43 in Qwen3 and from 0.54, 0.28, 0.17 to 0.63, 0.61, 0.38 in Qwen2.5. In Qwen3 open-ended answers at $n = 16, 64$, part-word rates jump from 0.65 and 0.47 (\texttt{thumb@256}) to 0.98 and 0.97 (\texttt{tile2g@256}). Both models clearly see the parts in the added tiles, yet keeping the thumbnail preserves their whole accuracy.
+
+\item \textbf{Qwen2.5 \texttt{native@256} hits 448 px, qualifying both ``floor'' and VLM H2.} In \texttt{src/arcim/views.py}, \texttt{grid\_shape(448, 448, 256, 28)} gives $16 \times 16$ units of 28 px, which is $448$ px: the exact same unresized render size that caused Qwen3's 196-token dip (and in Pillow, resizing a 448 px image to 448 px returns identical pixels with no bicubic smoothing). This matches Qwen2.5's U-shaped \texttt{native} curve (Figure~\ref{fig:dip}, right): arranged accuracy ($n = 16, 64$) is 0.24 and 0.28 at $T=64$ (224 px), collapses to 0.12 and 0.15 at $T=256$ (448 px, with 0.55 ``elephant'' bias), and recovers slightly to 0.16 and 0.17 at $T=1024$ (896 px; \texttt{results/vlm2\_qwen25\_tables.md}). Consequently, the claim that Qwen2.5 is at floor holds only at $T=256$: at $T=64$, plain \texttt{tile2} lowers Qwen2.5 arranged accuracy by $-0.15$ $[-0.20, -0.10]$ (replicating weak H3 there too, added to \texttt{docs/journal/journal.tex} on 13 December). Whether the 448 px no-op resize directly caused Qwen2.5's $T=256$ collapse has not yet been tested.
+
+\item \textbf{Additive excess breaks at floor and boundary wording matters.} Subtracting percentage-point drops assumes both baselines sit in a middle range where drops are comparable. When \texttt{arranged} is already near 0 or 0.10 chance, it cannot drop much further, while \texttt{solid} (at 0.40 to 0.53) drops heavily under \texttt{tile2}. That produces huge spurious positive excess scores: $+0.30$ for Qwen2.5 choice \texttt{tile2 - native}, $+0.25$ for Qwen2.5 open-ended \texttt{tile2 - native}, and $+0.14$ for Qwen3 open-ended \texttt{tile2 - native}. (The primary strong-H3 contrast is safe from this issue because both its \texttt{arranged} and \texttt{solid} terms sit near zero.) Also, the 0.05 bound applies strictly to forced-choice \texttt{tile2g - thumb} at $T=256$; in Qwen3 at $T=256$, secondary contrasts reach $-0.10$ (\texttt{tile2g - native}) and $-0.12$ (\texttt{tileov - native}), so ``only because plain tiles cut the outline'' (\texttt{docs/note.md}) overstates what the secondary intervals rule out.
+
+\item \textbf{Raw open-ended audit (\texttt{context/results/outputs/vlm2/qwen25/open\_*.jsonl}).} Inspecting \texttt{src/arcim/openended.py} flagged three potential regex flaws: generic food words (\texttt{fruit}, \texttt{vegetable}, \texttt{food}, etc.) count for every food class, \texttt{orange} is also a color word, and negation is ignored. Checking all 10,400 Qwen2.5 open-ended rows directly shows that negation words (\texttt{no}, \texttt{not}, \texttt{neither}, \texttt{without}) appear in 0 rows, and ``orange'' as a color word alongside a correct animal appears in only 1 row (``A horse made of orange and pink shapes.'' on carrot parts, which was not counted as \texttt{part=1}). By contrast, generic food words without a specific food name account for a large share of the \texttt{part} score at $n = 16, 64$ ($N = 400$ rows per view): 0.372 of 0.968 in \texttt{native}, 0.278 of 0.472 in \texttt{thumb}, 0.275 of 0.845 in \texttt{tile2g}, and 0.285 of 0.975 in \texttt{tile2}. Thus part naming is real, even if roughly a third of it uses generic category words rather than the exact food name.
+\end{enumerate}
+
+\subsection{My judgement: what is solid, what is weak, and what is open}
+
+\begin{itemize}
+\item \textbf{Solid:}
+  (a) \emph{H1 holds across encoders and VLMs}: smaller parts raise whole accuracy on arranged stimuli while lowering part report, and scrambled controls stay near 0.10 chance, so the gain comes from the silhouette outline.
+  (b) \emph{Strong H3 fails on the pre-registered primary test}: adding sharp quarter tiles to a global thumbnail (\texttt{tile2g - thumb} at $T=256$) does not reduce forced-choice whole accuracy beyond 0.05 in either Qwen3 or Qwen2.5, even though both models demonstrably extract part identities from those tiles. Most of Round 1's dramatic drop ($-0.23$ to $-0.24$) came from plain \texttt{tile2} severing the outline.
+  (c) \emph{Open-ended part dominance}: asked neutrally what is in the image, both small VLMs mostly name the food parts at $n \le 64$.
+
+\item \textbf{Weak or mixed:}
+  (a) \emph{H2 (part size collapse and token budget)}: the encoder H2 test is biased by parameter count (7 bins vs 4 $n$ values), and VLM H2 is flat in Qwen3 ($-0.01$) while Qwen2.5's $-0.07$ connects $T=64$ and $T=1024$ across an anomalous $T=256$ dip.
+  (b) \emph{Qwen2.5 open-ended \texttt{tile2g - thumb} ($-0.07$ $[-0.12, -0.02]$)}: the single secondary contrast pointing in the strong-H3 direction, unreplicated in Qwen3 ($+0.02$) and tested only at $T=256$.
+  (c) \emph{External validity and baselines}: only two small VLMs from one family (Qwen) were tested; \texttt{SigLIP} was not run; there is no human baseline and no diffusion-rendered check on hard cutout edges or bowl/plate pixels; forced-choice options A to J are in fixed order, leaving the 0.47 ``sheep'' and 0.55 ``elephant'' defaults ambiguous between semantic bias and letter-position bias.
+
+\item \textbf{Open questions:}
+  Why does an unresized 448 px input crush Qwen3 \texttt{solid} accuracy by 19 points at 196 tokens, and does that same preprocessing quirk explain Qwen2.5's $T=256$ collapse? Does Qwen2.5's $-0.07$ open-ended \texttt{tile2g - thumb} drop replicate at $T=64$ and $T=1024$? And if the lead updates \texttt{docs/note.md} and \texttt{README.md}, will the project drop the tiling claim and center its conclusion on H1 and open-ended part dominance?
+\end{itemize}

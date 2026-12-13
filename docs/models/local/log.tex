@@ -1,0 +1,22 @@
+\chapter{Project Log}
+
+\section{Entry: December 13, 2026}
+\subsection{Actions Taken Today}
+\begin{itemize}
+    \item Reviewed `README.md` verdict section for recent round 2 results.
+    \item Analyzed `context/council/journal-r1/synthesis.md` for the lead researcher's summary of H3 and H1 findings.
+    \item Drafted this report (`report.tex`) to teach the graduate student the latest project status.
+    \item Created this log entry (`log.tex`).
+\end{itemize}
+
+\subsection{Disagreements and Conclusions}
+I agree with the lead that strong H3 is not supported for Qwen models based on `README.md`. The intervals $[-0.05, +0.03]$ suggest the effect is too small to be significant.
+However, I disagree with the statement "Qwen2.5 at floor... so its weak test says nothing" in `synthesis.md` for T=256 tokens. While this might explain the null result at 256, the weak H3 test *does* show a solid negative effect ($-0.15$) at T=64 tokens according to synthesis data. I recommend the journal should not claim the weak test is entirely uninformative at T=256, as the baseline behavior differs at lower token budgets.
+
+\subsection{Recommendations for Next Steps}
+\begin{enumerate}
+    \item Investigate the Qwen2.5 floor effect more closely by testing native resolution vs. resized 448 px images near T=256 tokens. This will settle if the "floor" is a hard limit or a rendering artifact.
+    \item Run open-ended answer lists with negation support to address the observation that generic food words count as parts even for non-foods.
+\end{enumerate}
+
+\noindent{\it Note: I must adhere to the rule of not naming vendor products unless necessary, but since this project uses Qwen3-vl-2b and Qwen2.5-vl-3b explicitly in the data files, those model names are required for accurate reporting of results from `README.md` and `synthesis.md`}.
