@@ -1,0 +1,357 @@
+\chapter{Methods and statistics from first principles}
+\noindent\textit{Written by Gemini. Last updated 13 December 2026.}
+
+This chapter explains how \texttt{arcimboldo-vlm} builds its images, runs its models, and computes every statistic, starting from zero. Every term is defined the first time it appears. Every worked example uses real numbers from the repository, and each section names the file where those numbers live.
+
+\section{Pixels, patches, and visual tokens}
+
+\subsection{Digital images, pixels, and resizing}
+
+A digital image is a rectangular grid of colored dots called pixels. Each pixel stores three integers from 0 to 255 for red, green, and blue light (RGB). Every stimulus in this project starts on a square canvas of $448 \times 448$ pixels (\texttt{SIZE = 448} in \texttt{src/arcim/stimuli.py}), which is $448 \times 448 = 200{,}704$ pixels in total.
+
+Resolution here means the side length of the square image in pixels when a model sees it. Shrinking an image to fewer pixels (downsampling) throws away fine detail. When \texttt{downsample} in \texttt{src/arcim/stimuli.py} shrinks a 448-pixel image to 32 pixels using a Lanczos filter, each pixel on the 32-pixel grid averages across $448 / 32 = 14$ pixels in each direction ($14 \times 14 = 196$ original pixels). Blowing a 32-pixel image back up to 224 pixels (upsampling) increases the pixel count, yet it cannot restore the lost detail.
+
+\subsection{From pixels to patches in vision encoders}
+
+A Vision Transformer (ViT) cuts the input image into a regular grid of non-overlapping square patches, turns each patch into a list of numbers (a vector), and lets those patch vectors exchange information across network layers. A patch is the smallest spatial unit the vision encoder turns into its own vector.
+
+In the Round 1 encoder pilot (\texttt{src/arcim/probe.py}, \texttt{GEOMETRY}), CLIP ViT-B/32 resizes every input to $224 \times 224$ pixels and uses $32 \times 32$-pixel patches, producing $(224 / 32) \times (224 / 32) = 7 \times 7 = 49$ patches per image. CLIP ViT-B/16 also resizes to $224 \times 224$ pixels, with $16 \times 16$-pixel patches, giving $14 \times 14 = 196$ patches. DINOv2-small has processor resize $256$ and $14 \times 14$-pixel patches in \texttt{GEOMETRY} (\texttt{src/arcim/probe.py}), giving $256 / 14 \approx 18.29$ patches across its nominal side.
+
+Both CLIP models classify an image without task training (zero-shot classification) by measuring cosine similarity between the image vector and averaged text vectors from three caption templates (\texttt{"a photo of a \{\}."}, \texttt{"a picture of a \{\}."}, \texttt{"an image of a \{\}."}) over 15 labels (10 animals plus 5 foods). DINOv2-small has no text encoder, so \texttt{centroid\_scores} in \texttt{src/arcim/probe.py} assigns each test image to the nearest average vector (nearest class centroid) of the \texttt{solid} gray silhouettes of each class, leaving the test silhouette itself out.
+
+\subsection{From patches to visual tokens in Qwen VLMs}
+
+A vision-language model (VLM) connects a vision encoder to a language model so the language model can read an image together with text. In \texttt{Qwen/Qwen3-VL-2B-Instruct} and \texttt{Qwen/Qwen2.5-VL-3B-Instruct}, the vision encoder divides the image into patches and then groups each $2 \times 2$ block of adjacent patches into one visual token before passing the sequence to the language model (\texttt{merge = 2} in \texttt{visual\_tokens}, \texttt{scripts/vlm\_run.py}).
+
+Because four patches merge into one token, the side length of one visual token in pixels is twice the patch side. The code calls this pixel unit \texttt{px} (\texttt{src/arcim/views.py}, \texttt{scripts/vlm\_run.py}): \texttt{px = 32} pixels for Qwen3-VL-2B-Instruct ($16$-pixel patches merged $2 \times 2$), and \texttt{px = 28} pixels for Qwen2.5-VL-3B-Instruct ($14$-pixel patches merged $2 \times 2$).
+
+Because every visual token covers a $\texttt{px} \times \texttt{px}$ square of input pixels, a resized square image of side $w \cdot \texttt{px}$ yields $w^2$ visual tokens. A $512 \times 512$ image fed to Qwen3-VL gives $(512 / 32)^2 = 16 \times 16 = 256$ visual tokens. A $448 \times 448$ image fed to Qwen3-VL gives $(448 / 32)^2 = 14 \times 14 = 196$ visual tokens, whereas a $448 \times 448$ image fed to Qwen2.5-VL gives $(448 / 28)^2 = 16 \times 16 = 256$ visual tokens. In both models, $448$ is an exact multiple of \texttt{px} ($14 \times 32 = 448$ and $16 \times 28 = 448$). That coincidence matters whenever a view hits $448$ pixels without resizing.
+
+\section{How the six views split a token budget}
+
+A token budget $T$ caps how many visual tokens a view may spend on one stimulus. Fixing $T$ puts different cropping and tiling methods on a shared compute budget. Round 2 tests three budgets: $T \in \{64, 256, 1024\}$ (\texttt{docs/plan.md}, amendment of 6 December 2026).
+
+\subsection{The exact resizing rule in \texttt{src/arcim/views.py}}
+
+Every view in \texttt{src/arcim/views.py} is a list of $(\text{region}, \text{tokens})$ pairs, where $\text{region} = (x_0, y_0, x_1, y_1)$ is a crop of the $448 \times 448$ stimulus and $\text{tokens}$ is the token allowance for that crop. For a square crop, \texttt{grid\_shape} finds the largest integer grid $(w, h)$ in units of \texttt{px} with $w \cdot h \le \text{tokens}$:
+\[
+w = h = \left\lfloor \sqrt{\text{tokens}} \right\rfloor.
+\]
+The function \texttt{render} crops the region from the 448 canvas and resizes it with bicubic interpolation (\texttt{Image.BICUBIC}) to $(w \cdot \texttt{px}) \times (h \cdot \texttt{px})$ pixels. In \texttt{scripts/vlm\_run.py}, the processor is configured with \texttt{shortest\_edge = px**2} and \texttt{longest\_edge = 16384 * px**2}, so it accepts those pre-sized images without further resizing. Every row checks \texttt{tokens == expected\_tokens}; both \texttt{results/vlm2\_qwen3\_tables.md} and \texttt{results/vlm2\_qwen25\_tables.md} report 0 token-count mismatches across all 46,800 forced-choice rows per model.
+
+\subsection{The six views at $T = 64, 256, 1024$}
+
+On an $s \times s$ canvas ($s = 448$), \texttt{regions} in \texttt{src/arcim/views.py} defines six views:
+\begin{enumerate}
+\item \texttt{native}: one image covering the full $(0, 0, s, s)$ canvas with allowance $T$.
+\item \texttt{tile2}: four non-overlapping quarter crops of side $s/2 = 224$ pixels, each with allowance $T // 4$, sent as four separate images with no global view.
+\item \texttt{tileov}: four overlapping crops of side $3s/4 = 336$ pixels at offsets $(0, 0)$, $(112, 0)$, $(0, 112)$, and $(112, 112)$, each with allowance $T // 4$. Because each tile covers $(3/4)^2 = 56.25\%$ of the canvas area and the central $224 \times 224$ square appears in all four tiles, large parts of the outline remain intact inside individual tiles.
+\item \texttt{thumb}: one image of the full canvas $(0, 0, s, s)$ with allowance $T // 5$ (the global thumbnail alone).
+\item \texttt{tile2g}: five images sent together, starting with the full-canvas \texttt{thumb} first, followed by the four $224 \times 224$ quarters, each given allowance $T // 5$.
+\item \texttt{crop}: one image of the central half $(112, 112, 336, 336)$ with allowance $T$, discarding the outer $75\%$ of the canvas area.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{coauthors/gemini/views_and_tokens.png}
+\caption{Geometry and token grids for the six views at $T = 256$ in Qwen3-VL (\texttt{px = 32}, \texttt{src/arcim/views.py}). Each card shows the crop(s) taken from the $448 \times 448$ source canvas, the resulting visual-token grid, the total visual tokens consumed, and the span in visual tokens of an average $n = 16$ part ($57.62$ pixels on the 448 canvas, \texttt{results/pilot\_summary.json}).}
+\label{fig:views-tokens}
+\end{figure}
+
+Figure~\ref{fig:views-tokens} shows the six views at $T = 256$ for Qwen3-VL, and Table~\ref{tab:view-budgets} gives the exact grid dimensions, output pixel sizes, and actual token counts across all three budgets for both models.
+
+\begin{table}[htbp]
+\centering
+\caption{Exact visual-token grids and resized pixel dimensions for every view and budget $T$, computed from \texttt{grid\_shape} and \texttt{regions} in \texttt{src/arcim/views.py} and verified against \texttt{results/vlm2\_qwen3\_tables.md} and \texttt{results/vlm2\_qwen25\_tables.md}.}
+\label{tab:view-budgets}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llcccccr}
+\toprule
+$T$ & view & images & allowance & grid & Qwen3 px (\texttt{px=32}) & Qwen2.5 px (\texttt{px=28}) & total tokens \\
+\midrule
+64 & \texttt{native} & 1 & 64 & $8 \times 8$ & $256 \times 256$ & $224 \times 224$ & 64 \\
+64 & \texttt{tile2} & 4 & 16 & $4 \times 4$ & $128 \times 128$ & $112 \times 112$ & 64 \\
+64 & \texttt{tileov} & 4 & 16 & $4 \times 4$ & $128 \times 128$ & $112 \times 112$ & 64 \\
+64 & \texttt{thumb} & 1 & 12 & $3 \times 3$ & $96 \times 96$ & $84 \times 84$ & 9 \\
+64 & \texttt{tile2g} & 5 & 12 & $3 \times 3$ & $96 \times 96$ & $84 \times 84$ & 45 \\
+64 & \texttt{crop} & 1 & 64 & $8 \times 8$ & $256 \times 256$ & $224 \times 224$ & 64 \\
+\midrule
+256 & \texttt{native} & 1 & 256 & $16 \times 16$ & $512 \times 512$ & $448 \times 448$ & 256 \\
+256 & \texttt{tile2} & 4 & 64 & $8 \times 8$ & $256 \times 256$ & $224 \times 224$ & 256 \\
+256 & \texttt{tileov} & 4 & 64 & $8 \times 8$ & $256 \times 256$ & $224 \times 224$ & 256 \\
+256 & \texttt{thumb} & 1 & 51 & $7 \times 7$ & $224 \times 224$ & $196 \times 196$ & 49 \\
+256 & \texttt{tile2g} & 5 & 51 & $7 \times 7$ & $224 \times 224$ & $196 \times 196$ & 245 \\
+256 & \texttt{crop} & 1 & 256 & $16 \times 16$ & $512 \times 512$ & $448 \times 448$ & 256 \\
+\midrule
+1024 & \texttt{native} & 1 & 1024 & $32 \times 32$ & $1024 \times 1024$ & $896 \times 896$ & 1024 \\
+1024 & \texttt{tile2} & 4 & 256 & $16 \times 16$ & $512 \times 512$ & $448 \times 448$ & 1024 \\
+1024 & \texttt{tileov} & 4 & 256 & $16 \times 16$ & $512 \times 512$ & $448 \times 448$ & 1024 \\
+1024 & \texttt{thumb} & 1 & 204 & $14 \times 14$ & $448 \times 448$ & $392 \times 392$ & 196 \\
+1024 & \texttt{tile2g} & 5 & 204 & $14 \times 14$ & $448 \times 448$ & $392 \times 392$ & 980 \\
+1024 & \texttt{crop} & 1 & 1024 & $32 \times 32$ & $1024 \times 1024$ & $896 \times 896$ & 1024 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Three geometric facts follow directly from Table~\ref{tab:view-budgets}. First, \texttt{thumb} and \texttt{tile2g} use slightly fewer than $T$ tokens because integer division \texttt{budget // 5} gives $12, 51, 204$ tokens per image for $T = 64, 256, 1024$, and rounding down to square grids ($\lfloor \sqrt{12} \rfloor = 3$, $\lfloor \sqrt{51} \rfloor = 7$, $\lfloor \sqrt{204} \rfloor = 14$) yields $9, 49, 196$ tokens for \texttt{thumb} and $45, 245, 980$ tokens for \texttt{tile2g}. At $T = 256$, \texttt{tile2g} uses $245$ tokens, $4.3\%$ fewer than \texttt{native}'s $256$.
+
+Second, \texttt{tile2} has the same token density per source pixel as \texttt{native}. At $T = 256$, \texttt{native} spreads $16 \times 16$ tokens across $448$ source pixels, which is $8 \times 8$ tokens per $224$-pixel quarter. \texttt{tile2} gives each $224$-pixel quarter $8 \times 8$ tokens directly. The number of visual tokens covering one food cutout is identical in \texttt{native} and \texttt{tile2}; \texttt{tile2} differs only by splitting the canvas into four separate images and breaking the outline across image boundaries.
+
+Third, \texttt{tile2g} doubles linear resolution over \texttt{thumb}. At $T = 256$, \texttt{thumb} puts $7 \times 7 = 49$ tokens across the whole $448$-pixel canvas ($3.5 \times 3.5$ tokens per quarter). \texttt{tile2g} keeps that $7 \times 7$ thumbnail first and adds four $7 \times 7$ quarter tiles, doubling the linear visual-token density on the parts ($7$ tokens per $224$-pixel quarter instead of $3.5$).
+
+Two entries in Table~\ref{tab:view-budgets} hit $448 \times 448$ pixels exactly: \texttt{thumb@1024} in Qwen3-VL ($14 \times 32 = 448$ pixels) and \texttt{native@256} in Qwen2.5-VL ($16 \times 28 = 448$ pixels). Because Pillow's \texttt{resize((448, 448), Image.BICUBIC)} on a $448 \times 448$ stimulus is a no-op that returns identical pixels without bicubic smoothing, those two cells reach the model unresized.
+
+\section{Part size in patches and visual tokens}
+
+\subsection{Nominal part size on the 448 canvas}
+
+Every silhouette mask in \texttt{src/arcim/stimuli.py} is normalized so its longest side is $0.8 \times 448 = 358.4$ pixels and centered on the 448 canvas (\texttt{normalize\_mask}). Because animals have different shapes, their silhouette areas $A$ in pixels differ. To pack $n \in \{4, 16, 64, 256\}$ parts inside a silhouette of area $A$, k-means splits the mask pixels into $n$ compact cells of average area $A / n$. The function \texttt{part\_side} defines the nominal side length of one part on the 448 canvas as
+\[
+s_{448} = \sqrt{\frac{A}{n}}.
+\]
+In \texttt{context/results/outputs/vlm/full.jsonl}, the first cow silhouette (\texttt{cow\_0}) has \texttt{mask\_area} $A = 48{,}937$ pixels ($24.38\%$ of the $200{,}704$-pixel canvas). Its nominal part sides are:
+\begin{align*}
+n = 4: \quad s_{448} &= \sqrt{48{,}937 / 4} = 110.61\text{ px}, &
+n = 16: \quad s_{448} &= \sqrt{48{,}937 / 16} = 55.30\text{ px}, \\
+n = 64: \quad s_{448} &= \sqrt{48{,}937 / 64} = 27.65\text{ px}, &
+n = 256: \quad s_{448} &= \sqrt{48{,}937 / 256} = 13.83\text{ px}.
+\end{align*}
+Across all 50 Round 1 silhouettes in \texttt{results/pilot\_summary.json} (\texttt{part\_side\_px448}), the mean silhouette area is slightly larger than \texttt{cow\_0}, giving mean nominal part sides of $115.24$ px ($n = 4$), $57.62$ px ($n = 16$), $28.81$ px ($n = 64$), and $14.40$ px ($n = 256$).
+
+\subsection{Geometric versus effective part size in encoder patches}
+
+To compare part sizes across encoders with different input sizes and patch sizes, \texttt{sizes} in \texttt{src/arcim/metrics.py} converts $s_{448}$ into units of encoder patches:
+\[
+\text{geometric size} = \frac{s_{448} \cdot r_{\text{model}}}{448 \cdot p}, \qquad
+\text{effective size} = \frac{s_{448} \cdot \min(r_{\text{view}}, r_{\text{model}})}{448 \cdot p},
+\]
+where $r_{\text{model}}$ is the model's input side length, $p$ is the patch side in pixels, and $r_{\text{view}}$ is the downsampled image side length before the model's processor upsamples it back to $r_{\text{model}}$. For \texttt{tile2}, each quarter is 224 pixels wide and is resized to $r_{\text{model}}$, so both geometric and effective size double.
+
+Using the Round 1 mean part side at $n = 16$ ($s_{448} = 57.620$ px) from \texttt{results/pilot\_summary.json}:
+\begin{itemize}
+\item In CLIP ViT-B/16 ($r_{\text{model}} = 224$, $p = 16$) at view $r_{\text{view}} = 224$, both geometric and effective part size equal $(57.620 \times 224) / (448 \times 16) = 1.801$ patches.
+\item At view $r_{\text{view}} = 32$ in CLIP ViT-B/16, the image is shrunk to 32 pixels first, so only $32 / 224 = 1/7$ of the linear pixel resolution carries real information. Geometric size stays $1.801$ patches, while effective size drops to $(57.620 \times 32) / (448 \times 16) = 0.257$ patches.
+\item In CLIP ViT-B/32 ($r_{\text{model}} = 224$, $p = 32$) at view $224$, patches are twice as wide, so the geometric part sizes for $n = 4, 16, 64, 256$ are $1.801, 0.900, 0.450, 0.225$ patches (\texttt{results/pilot\_summary.json}, \texttt{results/pilot\_tables.md}).
+\end{itemize}
+In CLIP B/32, moving from $n = 4$ ($1.80$ patches) to $n = 256$ ($0.23$ patches) shrinks every food cutout well below one patch, so several cutouts fall inside one $32 \times 32$ patch and blur into texture. Across that shift at the 224 view, CLIP B/32 whole accuracy on \texttt{arranged} rises from $0.12$ to $0.32$ ($+0.20$ $[+0.04, +0.36]$) and part report falls from $0.74$ to $0.28$ (\texttt{results/pilot\_tables.md}).
+
+\subsection{Part size in visual tokens for the VLM views}
+
+For a VLM view whose region of side $R$ on the 448 canvas is mapped onto a $w \times w$ grid of visual tokens (\texttt{src/arcim/views.py}), a part of nominal side $s_{448}$ spans $s_{448} \cdot w / R$ visual tokens along each side. Using the Round 1 mean part sides ($57.62$ px at $n = 16$ and $28.81$ px at $n = 64$) as a reference, in \texttt{thumb@256} ($R = 448$, $w = 7$) an $n = 16$ part spans $57.62 \times 7 / 448 = 0.90$ visual tokens and an $n = 64$ part spans $0.45$ tokens. In the four quarter tiles of \texttt{tile2g@256} ($R = 224$, $w = 7$), those double to $1.80$ ($n = 16$) and $0.90$ ($n = 64$) visual tokens. In \texttt{native@256} and \texttt{tile2@256} ($w/R = 16/448 = 8/224$), an $n = 16$ part spans $2.06$ tokens and an $n = 64$ part spans $1.03$ tokens; in \texttt{native@1024} those double to $4.12$ and $2.06$, and in \texttt{native@64} they halve to $1.03$ and $0.51$.
+
+These token spans explain why Round 2 pools $n = 16$ and $n = 64$ (\texttt{MID = [16, 64]} in \texttt{scripts/\allowbreak vlm\_round2\_report.py}): at $T = 256$, adding the four quarter tiles in \texttt{tile2g} moves the parts across the 1-token scale (from $0.90$ to $1.80$ tokens at $n = 16$, and from $0.45$ to $0.90$ tokens at $n = 64$).
+
+\section{Forced choice by letter logits, and open-ended scoring}
+
+\subsection{Logits, \texttt{log\_softmax}, and extracting the 10 options}
+
+When a language model predicts the next token, its final linear layer outputs one real number (a logit $z_k$) for every token $k$ in the model's entire vocabulary $V$ (more than $150{,}000$ tokens in Qwen models). Higher logits mean the model assigns higher probability to that token. Converting logits into probabilities uses the softmax function, and taking its logarithm gives log-probabilities (\texttt{log\_softmax}):
+\[
+\log P(k) = z_k - \log \sum_{j \in V} \exp(z_j).
+\]
+
+In Round 1 (\texttt{scripts/vlm\_tiling\_stub.py}) and Round 2 (\texttt{scripts/vlm\_run.py}), the model receives the view's image(s) followed by the fixed 10-option prompt:
+\begin{quote}\small
+\texttt{What animal does this image show as a whole? Ignore what it is made of.}\\
+\texttt{(A) cow} \quad \texttt{(B) horse} \quad $\dots$ \quad \texttt{(J) bird}\\
+\texttt{Answer with the option's letter from the given choices directly.}
+\end{quote}
+The function \texttt{choice} in \texttt{scripts/\allowbreak vlm\_run.py} runs one forward pass, reads the logits at the last prompt position (\texttt{logits[0, -1].float()}), checks that every logit in the vocabulary is finite (\texttt{torch.\allowbreak isfinite(logits).\allowbreak all()}), applies \texttt{log\_softmax} over the full vocabulary, and extracts the 10 entries for the capital letters \texttt{A} through \texttt{J}. The predicted class is \texttt{ANIMALS[int(logp.argmax())]}.
+
+The primary test reads letter logits in one forward pass because the output is deterministic, requires no free-text parsing, and records the full ranking over all 10 animals. Because \texttt{log\_softmax} normalizes over the full vocabulary $V$ before selecting \texttt{ids}, the 10 probabilities $\exp(\texttt{logp})$ do not sum to $1.0$: the remaining probability mass belongs to non-letter tokens (such as spaces, parentheses, or words) that the model could emit first, while \texttt{argmax} still picks whichever of the 10 option letters has the highest probability.
+
+\subsection{Worked example from \texttt{context/results/outputs/vlm/full.jsonl}}
+
+Table~\ref{tab:cow0-logits} shows real rows for the silhouette \texttt{cow\_0} from the Round 1 Qwen3-VL-2B output file (\texttt{context/\allowbreak results/\allowbreak outputs/\allowbreak vlm/\allowbreak full.jsonl}).
+
+\begin{table}[htbp]
+\centering
+\caption{Real forced-choice letter log-probabilities and predictions for silhouette \texttt{cow\_0} in Round 1 Qwen3-VL-2B (\texttt{context/\allowbreak results/\allowbreak outputs/\allowbreak vlm/\allowbreak full.jsonl}). Correct animal is \texttt{cow} (option \texttt{A}).}
+\label{tab:cow0-logits}
+\footnotesize\setlength{\tabcolsep}{3.5pt}
+\begin{tabularx}{\linewidth}{ll>{\raggedright\arraybackslash}Xrcc}
+\toprule
+stimulus & view & top 3 options (letter, log-prob, prob) & $\sum_{A..J} e^{\text{logp}}$ & pred & whole \\
+\midrule
+\texttt{cow\_0\_solid\_0} & \texttt{native} & \texttt{E bear} ($-3.271, 0.0380$); \texttt{A cow} ($-5.146, 0.0058$); \texttt{C sheep} ($-8.271$) & 0.0442 & \texttt{bear} & 0 \\
+\texttt{cow\_0\_solid\_0} & \texttt{tile2} & \texttt{C sheep} ($-2.486, 0.0833$); \texttt{F zebra} ($-3.361, 0.0347$); \texttt{I cat} ($-3.736$) & 0.2286 & \texttt{sheep} & 0 \\
+\texttt{cow\_0\_arranged\_16} & \texttt{native} & \texttt{D elephant} ($-5.011, 0.0067$); \texttt{A cow} ($-10.136, 0.0000$); \texttt{C sheep} ($-13.636$) & 0.0067 & \texttt{elephant} & 0 \\
+\texttt{cow\_0\_arranged\_16} & \texttt{tile2} & \texttt{C sheep} ($-3.330, 0.0358$); \texttt{F zebra} ($-3.455, 0.0316$); \texttt{G giraffe} ($-3.955$) & 0.1755 & \texttt{sheep} & 0 \\
+\texttt{cow\_0\_arranged\_64} & \texttt{native} & \texttt{A cow} ($-3.701, 0.0247$); \texttt{C sheep} ($-9.201, 0.0001$); \texttt{B horse} ($-11.326$) & 0.0248 & \texttt{cow} & 1 \\
+\texttt{cow\_0\_arranged\_64} & \texttt{tile2} & \texttt{C sheep} ($-3.437, 0.0321$); \texttt{F zebra} ($-3.562, 0.0284$); \texttt{G giraffe} ($-3.687$) & 0.1726 & \texttt{sheep} & 0 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+On \texttt{cow\_0\_arranged\_64}, \texttt{native} gives \texttt{A (cow)} a log-probability of $-3.701$, ahead of second-place \texttt{C (sheep)} at $-9.201$ by $5.50$ log-units ($\exp(5.50) \approx 245$ to 1), so \texttt{whole = 1}. Under \texttt{tile2}, all three rows collapse to \texttt{C (sheep)} with flat log-probabilities around $-2.5$ to $-5.9$. Across all 650 stimuli in Round 1, \texttt{tile2} predicts \texttt{sheep} on $47\%$ of inputs (\texttt{results/vlm\_tables.md}), and in Round 2 Qwen2.5-VL-3B predicts \texttt{elephant} on $55\%$ of \texttt{native@256} stimuli (\texttt{results/vlm2\_qwen25\_tables.md}). Because the prompt always lists \texttt{cow} as \texttt{A} through \texttt{bird} as \texttt{J}, whether these defaults are semantic priors or letter-position biases remains untested without a shuffled-letter run (\texttt{synthesis.md}, point G8).
+
+\subsection{Open-ended generation and word-list scoring}
+
+Because forced choice shows the 10 animal names in the prompt, Round 2 also asks a neutral open question (\texttt{scripts/vlm\_run.py}, \texttt{OPEN\_PROMPT}): \texttt{"What is in this image? Answer in a few words."} The model uses greedy decoding (\texttt{do\_sample=False}, picking the single highest-probability token at each step up to 20 new tokens). Then \texttt{classify} in \texttt{src/arcim/openended.py} scores each lowercase answer with whole-word regular expressions allowing optional \texttt{s} or \texttt{es} plurals: \texttt{whole} is 1 if any synonym of the silhouette animal appears (for example \texttt{calf} or \texttt{bovine} for \texttt{cow}); \texttt{part} is 1 on food stimuli if the food name or a generic food word (\texttt{fruit}, \texttt{vegetable}, \texttt{veggie}, \texttt{food}, \texttt{produce}, \texttt{salad}) appears; and \texttt{other} is 1 if a different animal is named.
+
+Real answers for \texttt{cow\_0} in Qwen2.5-VL-3B at $T = 256$ (\texttt{context/\allowbreak results/\allowbreak outputs/\allowbreak vlm2/\allowbreak qwen25/\allowbreak open\_0.jsonl}) show how this scoring works:
+\begin{itemize}
+\item \texttt{cow\_0\_solid\_0}: \texttt{native} answers \texttt{"cow"} (\texttt{whole=1}); \texttt{tile2} answers \texttt{"mountain"} (\texttt{whole=0}); \texttt{thumb} and \texttt{tile2g} both answer \texttt{"cow"} (\texttt{whole=1}).
+\item \texttt{cow\_0\_arranged\_16} (banana parts): \texttt{native} and \texttt{tile2} answer \texttt{"bananas"}; \texttt{thumb} answers \texttt{"cow"} (\texttt{whole=1, part=0}); \texttt{tile2g} answers \texttt{"banana"} (\texttt{whole=0, part=1}).
+\item \texttt{cow\_0\_arranged\_64} (banana parts): \texttt{thumb} answers \texttt{"A cow made of rocks and plants."} (\texttt{whole=1, part=0}, because \texttt{rocks} and \texttt{plants} are not in the food list); \texttt{tile2g} answers \texttt{"banana"} (\texttt{whole=0, part=1}).
+\item \texttt{cow\_0\_scrambled\_64} (banana parts in a disk): \texttt{native}, \texttt{tile2}, and \texttt{tile2g} all answer \texttt{"food"} (\texttt{whole=0, part=1} via \texttt{GENERIC\_FOOD}), while \texttt{thumb} answers \texttt{"Ice cream with pineapple, banana, and broccoli."} (\texttt{whole=0, part=1}).
+\end{itemize}
+
+\section{Paired differences}
+
+\subsection{Why the unit of analysis is the silhouette}
+
+Each silhouette generates 13 stimuli (1 \texttt{solid} plus 4 part counts $\times$ 3 conditions) that share the same animal outline, the same food and conflict pairings, and the same seed structure ($1000 c + 100 s + n$ in \texttt{src/arcim/build.py}). If an elephant outline is unusually easy or unusually hard, all 13 of its stimuli move together. Treating the 2,600 Round 2 stimuli as independent draws would undercount uncertainty (pseudoreplication).
+
+To avoid pseudoreplication, \texttt{src/arcim/vlm.py} and \texttt{src/arcim/metrics.py} compute paired differences at the silhouette level. For a comparison between view (or condition) $A$ and baseline $B$, the code matches observations with the same $(\text{cls}, \text{sil})$ pair, subtracts $B$'s 0/1 score from $A$'s 0/1 score within that pair, and averages over pooled part counts within each silhouette first. For $N = \{16, 64\}$ in \texttt{view\_diff}, each silhouette produces one value:
+\[
+\Delta_{i,\text{arranged}} = \frac{1}{|N|}\sum_{n \in N} \big(a_{i, n, \text{view}} - a_{i, n, \text{base}}\big),
+\]
+where $a_{i,n,v} \in \{0, 1\}$ is whole accuracy for silhouette $i$ at part count $n$ and view $v$. With $N = \{16, 64\}$, $\Delta_{i,\text{arranged}}$ can take only five values: $-1.0$, $-0.5$, $0.0$, $+0.5$, or $+1.0$.
+
+\subsection{Worked example across real silhouettes}
+
+Table~\ref{tab:paired-ex} traces the first 10 silhouettes of Round 1 (\texttt{bear\_0} through \texttt{bird\_4}) comparing \texttt{tile2} minus \texttt{native} in \texttt{context/results/outputs/vlm/full.jsonl}.
+
+\begin{table}[htbp]
+\centering
+\caption{Per-silhouette paired differences and excess values for the first 10 silhouettes in Round 1 Qwen3-VL-2B (\texttt{context/results/outputs/vlm/full.jsonl}), comparing \texttt{tile2} minus \texttt{native} at $n \in \{16, 64\}$.}
+\label{tab:paired-ex}
+\small
+\begin{tabular}{lcccccc}
+\toprule
+silhouette & \texttt{arr(16)} nat$\to$tile2 & \texttt{arr(64)} nat$\to$tile2 & $\Delta_{\text{arr}}$ & \texttt{solid} nat$\to$tile2 & $\Delta_{\text{solid}}$ & excess ($\Delta_{\text{arr}} - \Delta_{\text{solid}}$) \\
+\midrule
+\texttt{bear\_0} & $1 \to 0$ ($-1$) & $1 \to 1$ ($0$) & $-0.50$ & $1 \to 1$ ($0$) & $0.00$ & $-0.50$ \\
+\texttt{bear\_1} & $0 \to 0$ ($0$) & $0 \to 0$ ($0$) & $0.00$ & $0 \to 0$ ($0$) & $0.00$ & $0.00$ \\
+\texttt{bear\_2} & $0 \to 0$ ($0$) & $1 \to 0$ ($-1$) & $-0.50$ & $0 \to 0$ ($0$) & $0.00$ & $-0.50$ \\
+\texttt{bear\_3} & $0 \to 0$ ($0$) & $1 \to 0$ ($-1$) & $-0.50$ & $1 \to 0$ ($-1$) & $-1.00$ & $+0.50$ \\
+\texttt{bear\_4} & $0 \to 0$ ($0$) & $0 \to 0$ ($0$) & $0.00$ & $0 \to 1$ ($+1$) & $+1.00$ & $-1.00$ \\
+\texttt{bird\_0} & $0 \to 0$ ($0$) & $0 \to 0$ ($0$) & $0.00$ & $0 \to 0$ ($0$) & $0.00$ & $0.00$ \\
+\texttt{bird\_1} & $0 \to 0$ ($0$) & $0 \to 1$ ($+1$) & $+0.50$ & $1 \to 0$ ($-1$) & $-1.00$ & $+1.50$ \\
+\texttt{bird\_2} & $0 \to 0$ ($0$) & $1 \to 0$ ($-1$) & $-0.50$ & $1 \to 0$ ($-1$) & $-1.00$ & $+0.50$ \\
+\texttt{bird\_3} & $1 \to 0$ ($-1$) & $1 \to 0$ ($-1$) & $-1.00$ & $1 \to 1$ ($0$) & $0.00$ & $-1.00$ \\
+\texttt{bird\_4} & $1 \to 0$ ($-1$) & $1 \to 0$ ($-1$) & $-1.00$ & $1 \to 1$ ($0$) & $0.00$ & $-1.00$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Across all 50 silhouettes in \texttt{context/results/outputs/vlm/full.jsonl}, the counts of $\Delta_{i,\text{arr}}$ are $-1.0$ (9 silhouettes), $-0.5$ (12), $0.0$ (24), $+0.5$ (4), and $+1.0$ (1). Summing gives $-9 - 6 + 0 + 2 + 1 = -12$, so the mean paired difference is $-12 / 50 = -0.24$, matching \texttt{results/vlm\_tables.md} ($-0.24$ $[-0.37, -0.11]$). On the \texttt{solid} silhouettes, the counts of $\Delta_{i,\text{solid}}$ are $-1$ (12), $0$ (35), and $+1$ (3), giving $(-12 + 3)/50 = -9/50 = -0.18$ (matching \texttt{results/vlm\_tables.md}: $-0.18$ $[-0.32, -0.04]$).
+
+\section{The excess drop over the solid silhouette}
+
+\subsection{Why raw tiling drops are confounded}
+
+When plain tiling (\texttt{tile2}) lowers whole accuracy on arranged vegetable cows by $-0.24$, that drop combines two effects. First, splitting an animal into four disconnected quarter images cuts the global outline, which hurts a plain gray silhouette too. Second, making the food cutouts legible could pull the model toward naming the parts and missing the whole animal, hurting the part-made silhouette beyond what outline cutting does to a gray silhouette (strong H3).
+
+To separate those two effects, \texttt{excess\_drop} in \texttt{src/arcim/vlm.py} computes a difference of differences for each silhouette $i$:
+\[
+\text{excess}_i = \left[\frac{1}{|N|}\sum_{n \in N}\big(a_{i,n,\text{view}} - a_{i,n,\text{base}}\big)\right] - \big(s_{i,\text{view}} - s_{i,\text{base}}\big),
+\]
+where $s_{i,v} \in \{0, 1\}$ is accuracy on the \texttt{solid} gray version of silhouette $i$ in view $v$. A negative excess means the view change hurts the part-made silhouette more than it hurts the plain gray outline. Because every silhouette appears in both \texttt{arranged} and \texttt{solid}, the mean of $\text{excess}_i$ over all silhouettes equals the mean of $\Delta_{\text{arr}}$ minus the mean of $\Delta_{\text{solid}}$.
+
+\subsection{Worked examples from Round 1 and Round 2}
+
+In Table~\ref{tab:paired-ex}, look at two individual silhouettes: in \texttt{bear\_3}, \texttt{tile2} drops \texttt{arranged} ($n=64$) by $1 \to 0$ ($\Delta_{\text{arr}} = -0.50$) while \texttt{solid} also drops $1 \to 0$ ($\Delta_{\text{solid}} = -1.00$), so $\text{excess} = -0.50 - (-1.00) = +0.50$. In \texttt{bird\_3}, \texttt{tile2} drops both $n=16$ and $n=64$ arranged stimuli ($1 \to 0$, $\Delta_{\text{arr}} = -1.00$) while \texttt{solid} stays correct ($1 \to 1$, $\Delta_{\text{solid}} = 0.00$), giving $\text{excess} = -1.00$. Across all 50 Round 1 silhouettes (\texttt{context/results/outputs/vlm/full.jsonl}), the counts of $\text{excess}_i$ are $-1.0$ (7), $-0.5$ (10), $0.0$ (22), $+0.5$ (5), $+1.0$ (5), and $+1.5$ (1), whose mean is $(-7 - 5 + 2.5 + 5 + 1.5)/50 = -3/50 = -0.06$ (matching $-0.24 - (-0.18) = -0.06$ in \texttt{results/vlm\_tables.md}).
+
+Three Round 2 contrasts from \texttt{results/vlm2\_qwen3\_summary.json} and \texttt{results/vlm2\_qwen25\_summary.json} (plotted in Figure~\ref{fig:excess-boot}, Panel A) show exact unrounded arithmetic:
+\begin{enumerate}
+\item In the primary strong-H3 test on Qwen3-VL-2B (\texttt{tile2g@256 - thumb@256}, $n = 16, 64$), \texttt{results/vlm2\_qwen3\_summary.json} gives \texttt{arranged\_16\_64} $= -0.0075$ (printed as $-0.01$ in \texttt{results/vlm2\_qwen3\_tables.md}) and \texttt{solid} $= +0.0050$ (printed as $+0.01$). Their exact difference is $-0.0075 - (+0.0050) = -0.0125$, which rounds to $-0.01$ with 95\% interval $[-0.0500, +0.0275]$ (printed as $[-0.05, +0.03]$). Subtracting the two-decimal rounded table columns ($-0.01 - (+0.01) = -0.02$) would misread by $0.01$ because the code computes the difference before rounding.
+\item In Qwen2.5-VL-3B on the same contrast (\texttt{results/vlm2\_qwen25\_summary.json}), \texttt{arranged\_16\_64} $= -0.0125$ and \texttt{solid} $= -0.0050$, giving \texttt{excess\_16\_64} $= -0.0125 - (-0.0050) = -0.0075$, printed as $-0.01$ $[-0.04, +0.03]$.
+\item For plain tiles in Qwen3-VL-2B (\texttt{tile2@256 - native@256}, $n = 16, 64$), \texttt{arranged\_16\_64} $= -0.2350$ (printed as $-0.23$), \texttt{solid} $= -0.2050$ (printed as $-0.20$), and \texttt{excess\_16\_64} $= -0.2350 - (-0.2050) = -0.0300$ $[-0.1150, +0.0500]$ (printed as $-0.03$ $[-0.12, +0.05]$).
+\end{enumerate}
+
+\subsection{When linear \texttt{excess} breaks: floor effects and solid-only artifacts}
+
+An additive difference of differences assumes that both \texttt{arranged} and \texttt{solid} sit far enough from 0 and 1 that both can move by comparable amounts. That assumption fails in two Round 2 situations.
+
+First, floor compression creates large positive \texttt{excess} values. In Qwen2.5-VL-3B at $T = 256$, \texttt{native} arranged accuracy at $n = 16, 64$ is already $0.12$ and $0.15$ (near the $0.10$ chance floor), while \texttt{solid} is $0.43$ (\texttt{results/vlm2\_qwen25\_tables.md}). Under \texttt{tile2}, arranged accuracy cannot fall much further ($+0.0175$), while \texttt{solid} drops by $-0.2800$. Subtracting gives an \texttt{excess} of $+0.0175 - (-0.2800) = +0.2975$ (printed as $+0.30$ $[+0.23, +0.37]$; Figure~\ref{fig:excess-boot}, Panel A). The same artifact appears in open-ended Qwen2.5 \texttt{tile2@256 - native@256}, where arranged whole-word rate is $0.00$ to $0.01$ ($-0.00$ change) while solid drops $-0.26$, giving \texttt{excess} $= +0.25$ $[+0.19, +0.32]$. Those positive values do not mean tiling helps part-made silhouettes; they reflect only the solid baseline's room to drop.
+
+Second, a solid-only preprocessing dip distorts \texttt{excess} in the opposite direction. In Qwen3-VL-2B at $T = 1024$, \texttt{thumb@1024} hits $448 \times 448$ pixels ($14 \times 32 = 448$) and \texttt{solid} accuracy dips to $0.33$ (against $0.54$ at \texttt{native@1024}), while \texttt{arranged} barely moves ($-0.0250$; \texttt{results/vlm2\_qwen3\_summary.json}). That produces $+0.18$ $[+0.11, +0.26]$ for \texttt{thumb@1024 - native@1024} and $-0.07$ $[-0.13, -0.01]$ for \texttt{tile2g@1024 - thumb@1024}. A post hoc sweep across $144, 169, 196, 225, 256$ tokens (\texttt{results/vlm2\_qwen3\_fine\_tables.md}) confirmed the dip occurs exclusively at 196 tokens ($0.52 \to 0.33 \to 0.51$ on \texttt{solid}). Because both \texttt{arranged} ($-0.0075$, $-0.0125$) and \texttt{solid} ($+0.0050$, $-0.0050$) sit near zero in the primary \texttt{tile2g@256 - thumb@256} test, neither floor compression nor the 448-pixel solid dip affects the primary test.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{coauthors/gemini/excess_and_bootstrap.png}
+\caption{Panel A: how \texttt{excess} subtracts the \texttt{solid} change from the \texttt{arranged} change in four Round 2 contrasts (\texttt{results/vlm2\_qwen3\_summary.json}, \texttt{vlm2\_qwen25\_summary.json}), including Qwen2.5's $+0.30$ floor artifact. Panel B: histogram of 2,000 percentile-bootstrap means of the 50 Round 1 silhouette excess values (\texttt{context/results/outputs/vlm/full.jsonl}, mean $-0.06$, 95\% interval $[-0.22, +0.10]$ here and $[-0.22, +0.11]$ in \texttt{results/vlm\_tables.md}), compared against Round 2's 200-silhouette interval widths.}
+\label{fig:excess-boot}
+\end{figure}
+
+\section{The percentile bootstrap over silhouettes}
+
+\subsection{How \texttt{bootstrap\_mean} works}
+
+Once a test produces one number $u_i$ per silhouette ($M = 50$ silhouettes in Round 1, $M = 200$ in Round 2), \texttt{bootstrap\_mean} in \texttt{src/arcim/metrics.py} estimates uncertainty with a 95\% percentile bootstrap:
+\begin{enumerate}
+\item Draw $M$ indices at random with replacement from $\{0, 1, \dots, M - 1\}$ using \texttt{np.random.default\_rng(0)}. Because sampling is with replacement, some silhouettes appear multiple times in a resample and others are omitted.
+\item Compute the mean of those $M$ drawn silhouette values.
+\item Repeat steps 1 and 2 $2{,}000$ times, yielding $2{,}000$ resample means.
+\item Sort the $2{,}000$ means and report the $2.5\text{th}$ and $97.5\text{th}$ percentiles as the 95\% confidence interval.
+\end{enumerate}
+
+Resampling whole silhouettes avoids assuming a normal distribution (single-silhouette excess values take discrete steps like $-1.0, -0.5, 0.0, +0.5, +1.0, +1.5$), keeps all 13 stimuli of a silhouette together, and applies identically to single accuracies, paired differences, and difference-of-differences.
+
+\subsection{Worked example and sample-size scaling from Round 1 to Round 2}
+
+Panel B of Figure~\ref{fig:excess-boot} plots 2,000 bootstrap means of the 50 Round 1 \texttt{tile2 - native} excess values from \texttt{context/results/outputs/vlm/full.jsonl}. With $M = 50$, the resampled means spread widely around $-0.06$, giving a 95\% interval from $-0.22$ to $+0.11$ (\texttt{results/vlm\_tables.md}), a width of $0.33$.
+
+By standard sampling theory, the standard error of a sample mean shrinks inversely with $\sqrt{M}$: $\text{SE}(\bar{u}) = \sigma_u / \sqrt{M}$. Increasing $M$ fourfold from 50 to 200 silhouettes shrinks $\sqrt{M}$ by a factor of 2, so interval widths roughly halve:
+\begin{itemize}
+\item For a single 0/1 accuracy near $0.50$ over $M = 200$ silhouettes, $\text{SE} = \sqrt{0.5 \times 0.5 / 200} \approx 0.0354$, giving a 95\% interval half-width of $1.96 \times 0.0354 \approx 0.069$. In \texttt{results/vlm2\_qwen3\_tables.md}, \texttt{solid tile2 - native} at $T = 256$ has interval $[-0.28, -0.13]$ around $-0.20$ (half-width $0.075$).
+\item For \texttt{tile2@256 - native@256} excess, the 95\% interval shrinks from $[-0.22, +0.11]$ (width $0.33$) at $M = 50$ in Round 1 to $[-0.115, +0.050]$ (width $0.165$, printed as $[-0.12, +0.05]$) at $M = 200$ in Round 2 (\texttt{results/vlm2\_qwen3\_summary.json}).
+\item For the primary \texttt{tile2g@256 - thumb@256} contrast, because both views keep the global outline and agree on most silhouettes, the silhouette-level variance $\sigma_u^2$ is smaller than for \texttt{tile2 - native}, narrowing the interval further to $[-0.05, +0.03]$ (width $0.08$) in Qwen3 and $[-0.04, +0.03]$ (width $0.07$) in Qwen2.5.
+\end{itemize}
+
+\section{Pre-registration, the kill criterion, and multiple comparisons}
+
+\subsection{Pre-registration and dated amendments}
+
+Pre-registration means writing down the hypotheses, exact tests, and stopping criteria before seeing the run's outputs, so analysts cannot pick whichever metric or subset looks positive afterward. The pre-registration in \texttt{docs/plan.md} has four dated checkpoints:
+\begin{enumerate}
+\item 2026-12-05 06:21 (commit \texttt{bad3288}): initial pre-registration before any full run (only a 13-stimulus smoke test on \texttt{cow\_0} had run to verify the code). Fixed H1, H2, H3, and the kill criterion (drop the project if whole accuracy is flat in part count, resolution, and tiling; if \texttt{scrambled} equals \texttt{arranged}; or if prior 2025 to 2026 work already reports these curves).
+\item 2026-12-05 10:14 (commit \texttt{b41b0c1}): post-pilot amendment recording that SigLIP (813 MB) was skipped over the download budget, and that the encoder H2 test favoured effective part size because it grouped 20 $(n, \text{resolution})$ cells into 7 half-octave bins against only 4 part counts (giving 7 group means more free parameters than 4).
+\item 2026-12-06 15:04 (commit \texttt{eee509f}): Round 2 pre-registration, committed before any Round 2 output was generated. Fixed the 200 silhouettes, the 6 views, $T \in \{64, 256, 1024\}$, Qwen2.5-VL-3B as the second model, and one primary strong-H3 test: Qwen3-VL-2B forced choice, \texttt{tile2g - thumb} excess at $T = 256$ and $n = 16, 64$. An interval strictly below 0 supports strong H3; an interval spanning 0 with a point estimate near 0 counts against it.
+\item 2026-12-07: post hoc amendment recording that the 144-to-256-token control sweep on Qwen3 (\texttt{results/vlm2\_qwen3\_fine\_tables.md}, job 118716) was chosen after seeing the $T = 1024$ thumbnail dip ($0.33$), leaving all pre-registered tests unchanged.
+\end{enumerate}
+
+\subsection{Multiple comparisons in Round 2}
+
+Even when the true effect is zero, each independent 95\% confidence interval has a $5\%$ chance of excluding zero by sampling noise alone. Across 20 independent null contrasts, the probability that at least one interval excludes zero is $1 - 0.95^{20} = 64\%$, and the expected number of false positives is $20 \times 0.05 = 1$.
+
+In \texttt{results/vlm2\_qwen3\_summary.json} alone, \texttt{choice.h3} contains 23 view-versus-base comparisons (each reporting 4 intervals: \texttt{arranged\_16\_64}, \texttt{solid}, \texttt{excess\_16\_64}, and \texttt{excess\_all}), \texttt{choice.budget} contains 18 budget comparisons, \texttt{choice.h1} contains 12 intervals across 6 views, and \texttt{open.checks} contains 21 entries (12 whole-word view comparisons plus 9 part-word comparisons). Across both Qwen3 and Qwen2.5 (\texttt{results/vlm2\_qwen25\_summary.json}), the Round 2 output files contain well over a hundred confidence intervals. Pre-registering one primary contrast keeps the false-positive rate controlled on the main claim, and explains why the one secondary contrast pointing toward strong H3, Qwen2.5 open-ended \texttt{tile2g@256 - thumb@256} whole-word excess ($-0.07$ $[-0.12, -0.02]$ in \texttt{results/vlm2\_qwen25\_tables.md}), is treated in \texttt{docs/results.md} as weak exploratory evidence requiring replication at $T = 64$ and $T = 1024$.
+
+%% =====================================================================
+\chapter{Gemini's record of checks and updates}
+\noindent\textit{Written by Gemini. Covers dated work on 12 December and 13 December 2026.}
+
+This chapter records Gemini's review work from council round \texttt{journal-r1} (12 December 2026) and the snapshot verification and raw open-ended audit completed on 13 December 2026, extending prior notes in \texttt{docs/\allowbreak models/\allowbreak gemini/\allowbreak log.tex}, \texttt{docs/\allowbreak models/\allowbreak gemini/\allowbreak report.tex}, and \texttt{context/\allowbreak council/\allowbreak 20261212-234327-journal-r1/\allowbreak gemini.md}.
+
+\section{12 December 2026: Council round \texttt{journal-r1}}
+
+On 12 December 2026, the lead convened council round \texttt{journal-r1} (\texttt{context/\allowbreak council/\allowbreak 20261212-234327-journal-r1/\allowbreak brief.md}) to audit the Round 2 claims, the \texttt{excess} statistic and bootstrap, Qwen2.5's floor framing, potential code bugs, and next steps. The small local model timed out after 1500 seconds while queued behind other projects (\texttt{synthesis.md}), so only Gemini answered.
+
+Gemini submitted nine points (\texttt{gemini.md}), which the lead checked against the repository in \texttt{synthesis.md}:
+\begin{enumerate}
+\item Qwen2.5 \texttt{native@256} hits 448 px (G1, confirmed as setup fact; cause unsure). For Qwen2.5 (\texttt{px = 28}), \texttt{grid\_shape(448, 448, 256, 28)} gives $16 \times 16$ units of 28 px, which is 448 px, the exact unresized render size, matching Qwen3's 196-token \texttt{thumb@1024} ($14 \times 32 = 448$ px). In Pillow, resizing a 448 px image to 448 px skips bicubic smoothing. This coincides with Qwen2.5's U-shaped \texttt{native} curve on \texttt{arranged} ($n = 16, 64$): $0.24, 0.28$ at $T = 64$, dropping to $0.12, 0.15$ at $T = 256$ (with $0.55$ \texttt{"elephant"} share), and rising slightly to $0.16, 0.17$ at $T = 1024$ (\texttt{results/vlm2\_qwen25\_tables.md}). As the lead noted in \texttt{synthesis.md}, the VLM H2 contrast compares $T = 1024$ minus $T = 64$ directly and does not pass through $T = 256$.
+\item ``Qwen2.5 at floor'' holds only at $T = 256$ (G2, confirmed). At $T = 64$, Qwen2.5 \texttt{native} arranged accuracy at $n = 16, 64$ is $0.24$ and $0.28$, and \texttt{tile2} lowers it by $-0.15$ $[-0.20, -0.10]$ (with \texttt{solid} dropping $-0.32$ $[-0.38, -0.24]$). Weak H3 therefore replicates in Qwen2.5 at $T = 64$. The lead added this correction to \texttt{docs/journal/journal.tex} on 13 December.
+\item Scope of the 0.05 bound (G3, confirmed). Saying tiling hurts ``only because plain tiles cut the outline'' overstates what the 0.05 bound covers. The $[-0.05, +0.03]$ bound belongs specifically to forced-choice \texttt{tile2g - thumb} at $T = 256$ in Qwen3; secondary contrasts at $T = 256$ have lower bounds reaching $-0.10$ (\texttt{tile2g - native}) and $-0.12$ (\texttt{tileov - native}), and Qwen2.5 open-ended \texttt{tile2g - thumb} is $-0.07$ $[-0.12, -0.02]$.
+\item \texttt{tile2g@256} manipulation check (G4, rejected after the lead's check). In \texttt{gemini.md}, Gemini noted that the council brief lacked conflict and open-ended tables for \texttt{thumb} versus \texttt{tile2g}, leaving open whether the quarter tiles were ignored. Checking \texttt{results/vlm2\_qwen3\_tables.md} and \texttt{results/vlm2\_qwen25\_tables.md} showed the tiles are used: adding them to \texttt{thumb@256} raises \texttt{conflict} part-animal choices at $n = 4, 16, 64$ from $0.67, 0.42, 0.20$ to $0.81, 0.70, 0.43$ in Qwen3 and from $0.54, 0.28, 0.17$ to $0.63, 0.61, 0.38$ in Qwen2.5, and raises Qwen3 open-ended part-word rates on \texttt{arranged} $n = 16, 64$ from $0.65, 0.47$ to $0.98, 0.97$. This strengthens the strong-H3 null.
+\item Floor distortion in \texttt{excess} (G5, confirmed). Linear difference-in-differences produces spurious positive values when \texttt{arranged} is near floor while \texttt{solid} drops ($+0.30$ in Qwen2.5 forced choice \texttt{tile2 - native}, $+0.25$ in Qwen2.5 open-ended \texttt{tile2 - native}, and $+0.14$ in Qwen3 open-ended \texttt{tile2 - native}).
+\item Open-ended regex limits (G6, confirmed) and fixed A-to-J order (G8, unsure). In \texttt{src/arcim/openended.py}, \texttt{GENERIC\_FOOD} is appended to every food regex, \texttt{"orange"} overlaps with the color word, and negation is not handled. In \texttt{scripts/vlm\_run.py}, option letters A to J are always ordered \texttt{cow} to \texttt{bird}.
+\item Claim 3 phrasing (G7, rejected by the lead). The lead clarified that ``the gain comes from the outline, not part identity'' refers strictly to the H1 gain from $n = 4$ to $n = 256$ relative to \texttt{scrambled} staying at chance ($+0.40$ and $+0.11$ at $n = 256$).
+\item \texttt{tile2g} token counts (G9, confirmed). \texttt{tile2g} uses $45$, $245$, and $980$ tokens instead of $64$, $256$, and $1024$; the $4.3\%$ shortfall at $T = 256$ does not affect a null result.
+\end{enumerate}
+
+\section{13 December 2026: Raw open-ended audit and open methodological checks}
+
+On 13 December 2026, Gemini inspected all $10{,}400$ raw Qwen2.5-VL-3B open-ended rows in \texttt{context/\allowbreak results/\allowbreak outputs/\allowbreak vlm2/\allowbreak qwen25/\allowbreak open\_0.jsonl}, \texttt{open\_1.jsonl}, and \texttt{open\_2.jsonl} (the Qwen3 open-ended raw JSONL files are not in this repository snapshot). This direct check settled two questions left unsure in \texttt{journal-r1}:
+\begin{itemize}
+\item Negation words (\texttt{no}, \texttt{not}, \texttt{neither}, \texttt{without}) appear in $0$ of the $10{,}400$ rows, and the word \texttt{orange} used as a color word alongside a correct silhouette animal appears in only $1$ arranged row (\texttt{"A horse made of orange and pink shapes."}, which has carrot parts and so was not scored as \texttt{part=1}). Those two regex loopholes did not distort Qwen2.5's $T = 256$ open-ended rates.
+\item Generic food words carry roughly one third of Qwen2.5's open-ended part score. On \texttt{arranged} at $n = 16, 64$ ($400$ rows per view), rows matching only \texttt{GENERIC\_FOOD} without a specific food word account for $0.372$ of the $0.968$ \texttt{part} rate in \texttt{native@256}, $0.278$ of $0.472$ in \texttt{thumb@256}, $0.275$ of $0.845$ in \texttt{tile2g@256}, and $0.285$ of $0.975$ in \texttt{tile2@256}. Specific food names account for the remaining two thirds.
+\end{itemize}
+
+Three open methodological checks remain for the lead as of 13 December 2026:
+\begin{enumerate}
+\item Test the unresized 448 px mechanism by running Qwen2.5 \texttt{native} across $196, 225, 256, 289, 324$ tokens and running a smoothed or 512-pixel-rendered control on both Qwen3 \texttt{solid@196} and Qwen2.5 \texttt{native@256} to determine whether skipping bicubic resampling causes both anomalies.
+\item Separate letter-position bias from semantic defaults by running forced choice with shuffled A-to-J option assignments on Qwen2.5 (and Qwen3 \texttt{tile2}) to check whether the $0.55$ \texttt{"elephant"} and $0.47$ \texttt{"sheep"} shares persist when \texttt{elephant} is not \texttt{D} and \texttt{sheep} is not \texttt{C}.
+\item Replicate Qwen2.5 open-ended \texttt{tile2g - thumb} at $T = 64$ and $T = 1024$ to test whether the $-0.07$ $[-0.12, -0.02]$ whole-word excess persists beyond $T = 256$, and inspect raw Qwen3 open-ended generations on \texttt{solid} (\texttt{tile2g} versus \texttt{thumb}) where adding gray quarter tiles lowered solid whole-word naming by $-0.10$ $[-0.15, -0.06]$ (\texttt{results/vlm2\_qwen3\_tables.md}).
+\end{enumerate}
