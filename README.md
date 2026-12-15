@@ -4,7 +4,7 @@ part-whole curves for vision encoders and vlms on objects made of objects.
 
 ## verdict (pilot, 2026-12-07)
 
-- tiling lowers whole accuracy only because plain tiles cut the outline. the pre-registered strong-H3 test
+- tiling lowers whole accuracy mainly because plain tiles cut the outline (the secondary contrasts do not rule out an extra drop of up to about 0.1; corrected 2026-12-13). the pre-registered strong-H3 test
   (extra drop for part-made silhouettes when tiles are added to a global thumbnail) is -0.01 [-0.05, +0.03]
   for qwen3-vl-2b and -0.01 [-0.04, +0.03] for qwen2.5-vl-3b: not supported.
 - weak H3 (plain tiles lower whole accuracy) replicated for qwen3: -0.23 [-0.31, -0.17] at 256 tokens;

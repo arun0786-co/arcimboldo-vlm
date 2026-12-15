@@ -6,7 +6,7 @@ pre-registration: docs/plan.md (amendment 2026-12-06). full write-up: docs/resul
 
 ## verdict
 
-tiling lowers whole accuracy on objects made of objects, but only because plain tiles cut the outline.
+tiling lowers whole accuracy on objects made of objects, mainly because plain tiles cut the outline (the primary contrast bounds any extra drop at 0.05; the secondary contrasts reach -0.10 to -0.12, so a larger extra drop is not excluded there; wording corrected 2026-12-13).
 once the tiling keeps the outline (a global thumbnail plus tiles, or overlapping tiles), the drop almost
 disappears, and the pre-registered test for an extra drop on part-made silhouettes is -0.01 in both vlms
 with intervals spanning 0. the tiling claim the project was built around (strong H3) is not supported.
@@ -87,7 +87,7 @@ see docs/results.md.
 ### H3, weak: tiling lowers whole accuracy (replicated for qwen3)
 
 qwen3, arranged n = 16, 64, tile2 minus native: -0.24 [-0.37, -0.11] in round 1 (50 silhouettes) and
--0.23 [-0.31, -0.17] at T = 256 in round 2 (200 silhouettes); solid silhouettes drop by 0.20. for qwen2.5 the weak test is uninformative: its native
+-0.23 [-0.31, -0.17] at T = 256 in round 2 (200 silhouettes); solid silhouettes drop by 0.20. for qwen2.5 at T = 256 the weak test is uninformative (at T = 64 plain tiles do lower its arranged accuracy, -0.15 [-0.20, -0.10]; corrected 2026-12-13): its native
 arranged accuracy is near chance (0.12-0.15 at n = 16, 64), so tiles cannot lower it (+0.02
 [-0.01, +0.05]), while its solid accuracy drops by 0.28.
 
