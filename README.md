@@ -87,6 +87,15 @@ data (coco annotations, 127 images, rendered stimuli, ~135 mb) lives in `data/` 
 
 ![example stimuli](docs/contact_sheet.png)
 
+## open problems
+
+anyone is welcome to pick these up.
+
+- the 196-token result is post hoc and its cause is unknown.
+- qwen2.5 is the one model with a secondary result in the strong-H3 direction (whole-word rate -0.07 [-0.12, -0.02]); qwen3 does not show it. a larger model family would tell whether it is real.
+- everything here uses procedural cutouts with hard edges. diffusion-rendered or natural arcimboldo-style images were not tried.
+- no human baseline and no siglip or other configural encoders.
+
 ## status
 
 encoder pilot done (pilot numbers, 50 silhouettes): arranged whole accuracy rises from n=4 to n=256
